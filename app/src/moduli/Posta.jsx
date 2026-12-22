@@ -1,9 +1,12 @@
 // Inbox come in JazzGrant: cartelle a sinistra (Da rispondere, Altra corrispondenza, Risposte, Scartate, Archiviate, Messaggi di Jazz),
 // caselle, risposte tipo, lingue, risposta automatica, mittenti esclusi. Le risposte partono solo con "Approva e invia".
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Link, usePercorso, vai } from '../router.jsx';
-import { useOrg, useDati, Stati, Testata, Campo, Finestra, Errore, usePuoScrivere, dataBreve, oggiISO } from '../ui.jsx';
+import { useOrg, useDati, Stati, Testata, Campo, Finestra, Errore, usePuoScrivere, dataBreve, oggiISO, caricaFile } from '../ui.jsx';
+import { Editor } from './Editor.jsx';
+import { testoDi } from '../../../logica/html.js';
+import { daCompletare } from '../../../logica/posta.js';
 import { Logo } from '../Loghi.jsx';
 import { ScegliDocumenti, NuovoMessaggio, Comunicazione } from './PostaScrivi.jsx';
 import '../styles/inbox.css';
@@ -24,7 +27,7 @@ const CARTELLE = [
   ['jazz', 'Messaggi di Jazz', 'jazz', 'Nessun messaggio dalle app Jazz collegate (JazzGrant, JazzDonor). Si collegano in Ente, Collegamenti.'],
 ];
 const VISTE = ['tipo', 'lingue', 'auto', 'filtri'];
-const MOTIVI = { mittente: 'Mittente escluso', parola: 'Parola esclusa', mano: 'Scartata da voi' };
+const MOTIVI = { mittente: 'Mittente escluso', parola: 'Parola esclusa', mano: 'Scartata da voi', pubblicita: 'Pubblicità o spam' };
 const STATO = f => f.cartella === 'scartate' ? MOTIVI[f.motivo] || 'Scartata' : f.cartella === 'risposte' ? 'Risposto' : f.cartella === 'archiviate' ? 'Archiviata'
   : f.cartella === 'jazz' ? 'Da un\'app Jazz' : f.bozza ? 'Bozza pronta' : f.cartella === 'altra' ? 'Nessuna risposta' : 'Da rispondere';
 const tag = f => 'tag' + (f.bozza && f.cartella === 'rispondere' ? ' tag--attivo' : f.cartella === 'risposte' ? ' tag--fatto' : '');
@@ -69,6 +72,39 @@ function Note({ filo, note, onCambio }) {
     </section>);
 }
 
+// La firma della casella da cui parte la risposta: quella di Gmail, una scritta qui, o nessuna. Come in JazzGrant.
+function Firma({ canale, conto, bloccato }) {
+  const { org } = useOrg();
+  const url = `/org/${org.slug}/posta/firma/${encodeURIComponent(conto)}?canale=${canale}`;
+  const d = useDati(url, [url]);
+  const [scrivo, setScrivo] = useState(null), [errore, setErrore] = useState(''), [lavoro, setLavoro] = useState(false);
+  const casella = NOMI[canale];
+  async function salva(dati) {
+    setLavoro(true); setErrore('');
+    try { await api(url, { metodo: 'PUT', dati }); setScrivo(null); d.ricarica(); } catch (e) { setErrore(e.message); } finally { setLavoro(false); }
+  }
+  if (d.errore) return <p className="errore-campo" role="alert">{`Non riesco a leggere le firme da ${casella}:`} {d.errore.message || String(d.errore)}</p>;
+  if (!d.dati) return <p className="campo__aiuto">{`Leggo le firme da ${casella}…`}</p>;
+  const x = d.dati, scelta = scrivo != null ? 'mia' : x.scelta, html = x.firme.find(y => y.id === scelta)?.html;
+  return (
+    <div className="risposta__firma">
+      <Campo etichetta="Firma" aiuto={`Si aggiunge in fondo. La scelta vale per tutte le email che partono da ${conto}.`}>
+        <select value={scelta} disabled={bloccato || lavoro} onChange={e => e.target.value === 'mia' ? setScrivo(x.testo) : salva({ scelta: e.target.value })}>
+          {x.firme.map(y => <option key={y.id} value={y.id}>Firma Gmail di {y.indirizzo}</option>)}
+          <option value="mia">Firma scritta in JazzAsso</option>
+          <option value="nessuna">Nessuna firma</option>
+        </select></Campo>
+      {canale === 'outlook' && <p className="campo__aiuto">Outlook non condivide le sue firme: scrivi qui quella da usare.</p>}
+      {html && <iframe title="Anteprima della firma" sandbox="" srcDoc={`<!doctype html><body style="margin:8px;font:14px Arial,sans-serif;background:#fff;color:#222">${html}`} />}
+      {scelta === 'mia' && scrivo == null && <><div className="posta__originale">{x.testo}</div><button type="button" className="btn btn--piccolo" disabled={bloccato} onClick={() => setScrivo(x.testo)}>Modifica la firma</button></>}
+      {scrivo != null && <>
+        <Campo etichetta="Testo della firma"><textarea value={scrivo} maxLength={2000} onChange={e => setScrivo(e.target.value)} /></Campo>
+        <div className="zona__azioni"><button type="button" className="btn" disabled={lavoro || !scrivo.trim()} aria-busy={lavoro} onClick={() => salva({ scelta: 'mia', testo: scrivo })}>Salva la firma</button>
+          <button type="button" className="btn btn--testo" disabled={lavoro} onClick={() => setScrivo(null)}>Annulla</button></div></>}
+      {errore && <p className="errore-campo" role="alert">{errore}</p>}
+    </div>);
+}
+
 function Aperta({ f, ai, onCambio }) {
   const { org } = useOrg();
   const url = `/org/${org.slug}/posta/filo/${encodeURIComponent(f)}`;
@@ -76,7 +112,9 @@ function Aperta({ f, ai, onCambio }) {
   const [scritta, setScritta] = useState(''), [allegati, setAllegati] = useState([]), [istruzioni, setIstruzioni] = useState(''), [prima, setPrima] = useState('');
   const [bozzaIt, setBozzaIt] = useState(null), [lavoro, setLavoro] = useState(''), [errore, setErrore] = useState(''), [situazione, setSituazione] = useState(''), [tipoSalvata, setTipoSalvata] = useState(false);
   useEffect(() => { if (d.dati) { setScritta(d.dati.bozza || ''); setAllegati(d.dati.bozza_allegati || []); setBozzaIt(d.dati.bozza_it); } }, [d.dati]);
-  const puo = usePuoScrivere();
+  const puo = usePuoScrivere(), comandi = useRef({}), [manca, setManca] = useState([]);
+  // I file trascinati o scelti nell'editor diventano documenti dell'ente (ambito posta) e si allegano.
+  const allega = async lista => { setErrore(''); try { for (const x of lista) { const doc = await caricaFile(`/org/${org.slug}/documenti?ambito=posta`, x); setAllegati(a => [...a, doc.id]); } } catch (e) { setErrore(e.message); } };
   async function fai(chi, fn, dopo = d.ricarica) { setLavoro(chi); setErrore(''); try { await fn(); dopo(); onCambio(); } catch (e) { setErrore(e.message); } finally { setLavoro(''); } }
   const blocco = azione => fai(azione, () => api(`/org/${org.slug}/posta/blocco`, { metodo: 'POST', dati: { azione, fili: [f] } }), () => apri({ filo: '' }));
   return (
@@ -88,9 +126,10 @@ function Aperta({ f, ai, onCambio }) {
           const ultimo = [...veri].reverse().find(m => m.verso === 'entra') || veri.at(-1), fonte = veri[0]?.canale || 'jazz';
           const rispondibile = fonte !== 'app' || /^app:\d+:/.test(f);
           const conto = veri.find(m => m.conto)?.conto, email = EMAIL.includes(fonte);
-          const manda = () => fai('invia', () => api(`/org/${org.slug}/posta/invia`, { metodo: 'POST', dati: { canale: fonte, conto, a: ultimo?.da, filo: f, testo: scritta, allegati,
-            oggetto: email && ultimo?.oggetto ? `Re: ${ultimo.oggetto.replace(/^re:\s*/i, '')}` : null } }), () => apri({ filo: '' }));
-          const prepara = () => { setPrima(scritta); fai('ai', async () => { const b = await api(`${url}/bozza`, { metodo: 'POST', dati: { istruzioni, attuale: scritta } }); setIstruzioni(''); setScritta(b.testo); setAllegati(b.allegati); setBozzaIt(b.testo_it); }, () => {}); };
+          const solo = testoDi(scritta);
+          const manda = () => { const m = daCompletare(solo); setManca(m); if (!m.length) fai('invia', () => api(`/org/${org.slug}/posta/invia`, { metodo: 'POST', dati: { canale: fonte, conto, a: ultimo?.da, filo: f, html: scritta, allegati,
+            oggetto: email && ultimo?.oggetto ? `Re: ${ultimo.oggetto.replace(/^re:\s*/i, '')}` : null } }), () => apri({ filo: '' })); };
+          const prepara = () => { setPrima(scritta); fai('ai', async () => { const b = await api(`${url}/bozza`, { metodo: 'POST', dati: { istruzioni, attuale: solo } }); setIstruzioni(''); setScritta(b.testo); setAllegati(b.allegati); setManca([]); setBozzaIt(b.testo_it); }, () => {}); };
           return <>
             <h2>{veri.find(m => m.oggetto)?.oggetto || ultimo?.da_nome || ultimo?.da || 'Conversazione'}</h2>
             <dl className="dl"><dt>Da</dt><dd>{ultimo?.da_nome && ultimo.da_nome !== ultimo.da ? `${ultimo.da_nome}${ultimo.da ? `, ${ultimo.da}` : ''}` : ultimo?.da || ultimo?.da_nome}</dd>
@@ -102,24 +141,29 @@ function Aperta({ f, ai, onCambio }) {
             {veri.length > 1 && <details><summary>Messaggi precedenti ({veri.length - 1})</summary>{veri.slice(0, -1).map(m => <Messaggio key={m.id} m={m} org={org} ai={ai} />)}</details>}
             {veri.at(-1) && <Messaggio key={veri.at(-1).id} m={veri.at(-1)} org={org} ai={ai} />}
             {puo && p.cartella !== 'scartate' && rispondibile && <>
-              <Campo etichetta="Risposta" aiuto={conto ? `Parte da ${conto}, nella stessa conversazione.` : 'Parte nella stessa conversazione.'}><textarea rows={10} value={scritta} onChange={e => setScritta(e.target.value)} /></Campo>
+              <div className="campo"><span className="campo__etichetta">Risposta</span>
+                <Editor valore={scritta} cambia={v => { setScritta(v); setManca([]); }} lingua={d.dati?.bozza_lingua || undefined} comandi={comandi} allega={allega} bloccato={!!lavoro} />
+                <span className="campo__aiuto">{conto ? `Parte da ${conto}, nella stessa conversazione.` : 'Parte nella stessa conversazione.'}{!email && ' La formattazione non arriva: parte solo il testo.'}</span></div>
+              {manca.length > 0 && <div className="risposta__manca" role="alert"><p>Non è partita: completa o cancella le parti in rosso.</p>
+                {manca.map((x, i) => <button key={i} type="button" className="btn btn--piccolo" onClick={() => comandi.current.vaiA?.(i)}>{x}</button>)}</div>}
+              {email && conto && <Firma canale={fonte} conto={conto} bloccato={!!lavoro} />}
               {email && <div className="posta__allegati"><h3>Allegati</h3><details open={allegati.length > 0}><summary>{allegati.length ? `${allegati.length} documenti allegati` : 'Allega un documento'}</summary><div className="posta__modulo"><ScegliDocumenti scelti={allegati} cambia={setAllegati} /></div></details></div>}
               {ai && <div className="posta__riscrivi">
-                <Campo etichetta={scritta ? 'Non ti convince? Cosa cambiare' : "Cosa deve dire la risposta scritta dall'AI"} aiuto={scritta ? 'Facoltativo: per esempio, più breve, o chiedi di spostare a marzo.' : 'Facoltativo: per esempio, accetta ma chiedi il certificato medico.'}><input value={istruzioni} maxLength={1000} onChange={e => setIstruzioni(e.target.value)} /></Campo>
-                <div className="zona__azioni"><button type="button" className="btn" disabled={!!lavoro} aria-busy={lavoro === 'ai'} onClick={prepara}>{lavoro === 'ai' ? 'Scrivo…' : scritta ? 'Riscrivi la bozza' : 'Prepara la bozza'}</button>
+                <Campo etichetta={solo ? 'Non ti convince? Cosa cambiare' : "Cosa deve dire la risposta scritta dall'AI"} aiuto={solo ? 'Facoltativo: per esempio, più breve, o chiedi di spostare a marzo.' : 'Facoltativo: per esempio, accetta ma chiedi il certificato medico.'}><input value={istruzioni} maxLength={1000} onChange={e => setIstruzioni(e.target.value)} /></Campo>
+                <div className="zona__azioni"><button type="button" className="btn" disabled={!!lavoro} aria-busy={lavoro === 'ai'} onClick={prepara}>{lavoro === 'ai' ? 'Scrivo…' : solo ? 'Riscrivi la bozza' : 'Prepara la bozza'}</button>
                   {prima.trim() && prima !== scritta && !lavoro && <button type="button" className="btn btn--testo" onClick={() => setScritta(prima)}>Torna alla bozza di prima</button>}</div></div>}
               {bozzaIt && <details><summary>La bozza in italiano</summary><div className="posta__originale" tabIndex={0}>{bozzaIt}</div></details>}
               <div className="zona__azioni">
-                <button type="button" className="btn btn--primario" disabled={!!lavoro || !scritta.trim()} aria-busy={lavoro === 'invia'} onClick={manda}>{lavoro === 'invia' ? 'Invio…' : 'Approva e invia'}</button>
+                <button type="button" className="btn btn--primario" disabled={!!lavoro || !solo} aria-busy={lavoro === 'invia'} onClick={manda}>{lavoro === 'invia' ? 'Invio…' : 'Approva e invia'}</button>
                 <button type="button" className="btn" disabled={!!lavoro || (scritta === (p.bozza || '') && JSON.stringify(allegati) === JSON.stringify(p.bozza_allegati))} onClick={() => fai('salva', () => api(url, { metodo: 'PUT', dati: { bozza: scritta, allegati } }))}>Salva la bozza</button>
                 {p.cartella !== 'risposte' && <button type="button" className="btn btn--testo" disabled={!!lavoro} onClick={() => blocco('risposto')}>Ho già risposto io</button>}
               </div></>}
             {errore && <p className="errore-campo" role="alert">{errore}</p>}
             {puo && <Note filo={f} note={note} onCambio={d.ricarica} />}
-            {puo && scritta.trim() && p.cartella !== 'scartate' && <details><summary>Usa come risposta tipo</summary><div className="posta__modulo">
+            {puo && solo && p.cartella !== 'scartate' && <details><summary>Usa come risposta tipo</summary><div className="posta__modulo">
               {tipoSalvata ? <p className="coll__fatto" role="status">Salvata: le prossime bozze in questa situazione la seguiranno.</p> : <>
                 <Campo etichetta="Quando vale" aiuto="Per esempio: un genitore chiede come iscrivere un figlio. La risposta qui sopra diventa il modello: togli prima i nomi e le date che cambiano."><input value={situazione} maxLength={100} onChange={e => setSituazione(e.target.value)} /></Campo>
-                <button type="button" className="btn" disabled={!!lavoro || !situazione.trim()} onClick={() => fai('tipo', () => api(`/org/${org.slug}/risposte`, { metodo: 'POST', dati: { nome: situazione, testo: scritta } }), () => setTipoSalvata(true))}>Salva come risposta tipo</button></>}</div></details>}
+                <button type="button" className="btn" disabled={!!lavoro || !situazione.trim()} onClick={() => fai('tipo', () => api(`/org/${org.slug}/risposte`, { metodo: 'POST', dati: { nome: situazione, testo: solo } }), () => setTipoSalvata(true))}>Salva come risposta tipo</button></>}</div></details>}
             {puo && (p.cartella === 'scartate' ? <>
               <div className="zona__azioni"><button type="button" className="btn btn--primario" disabled={!!lavoro} onClick={() => blocco('entra')}>Non andava scartata</button>
                 {!p.controllata && <button type="button" className="btn" disabled={!!lavoro} onClick={() => blocco('conferma')}>Va bene scartarla</button>}
@@ -257,7 +301,7 @@ function Elenco({ lista, cartella, onCambio }) {
           <button type="button" className={'posta__voce' + (e.da_leggere ? ' posta__voce--nuova' : '')} onClick={() => apri({ filo: e.filo })}>
             <span className="posta__testa"><span className="posta__da"><Fonte di={e.fonte} />{e.persona || e.da_nome || e.da || e.conto_filo || 'Senza nome'}</span><span className="tabella__meta">{quando(e.data)}</span></span>
             {e.oggetto && <span className="posta__oggetto">{e.oggetto}</span>}
-            <span className="posta__sintesi">{e.testo}</span>
+            <span className="posta__sintesi">{e.sintesi || e.testo}</span>
             <span className="tags"><span className={tag(e)}>{STATO(e)}</span>{e.auto_il && <span className="tag">Risposta automatica inviata</span>}{e.con_file && <span className="tag">Con allegato</span>}{e.note > 0 && <span className="tag">{e.note === 1 ? 'Una nota' : `${e.note} note`}</span>}{e.lingua && e.lingua !== 'it' && <span className="tag">{lingua(e.lingua)}</span>}</span>
           </button></li>))}</ul>
     </>);

@@ -51,3 +51,31 @@ test('inbox: mittenti esclusi e cartelle come JazzGrant', async () => {
   assert.equal(valoreEscluso(' Esempio.IT '), 'esempio.it'); assert.equal(valoreEscluso('a'), null); assert.equal(valoreEscluso('<x>'), null);
   assert.equal(cartellaDi(null, 'esce'), 'risposte'); assert.equal(cartellaDi(null, 'entra'), 'rispondere'); assert.equal(cartellaDi('archiviate', 'entra'), 'archiviate');
 });
+
+test('inbox come JazzGrant: email in HTML, notifiche, pubblicità, parti da completare, smistamento', async () => {
+  const { leggiOutlook, ammesso, daCompletare, validaSmista } = await import('./posta.js');
+  const { pulisciHtml, testoDi, daTesto } = await import('./html.js');
+  // HTML: niente script né link javascript; la versione testo tiene elenchi e link.
+  const h = pulisciHtml('<p onclick="x()">Ciao <b>Anna</b><script>alert(1)</script></p><a href="javascript:x">qui</a><ul><li>uno</li></ul><a href="https://esempio.it">sito</a>');
+  assert.doesNotMatch(h, /script|onclick|javascript/);
+  assert.equal(testoDi(h), 'Ciao Anna\nqui\n- uno\nsito (https://esempio.it)');
+  assert.equal(daTesto('a\n\nb<'), '<div>a</div><div><br></div><div>b&lt;</div>');
+  const m = costruisciEmail({ da: 'a@esempio.it', a: 'b@esempio.it', oggetto: 'x', testo: 'Ciao', html: '<b>Ciao</b>' }, 'C');
+  assert.match(m, /Content-Type: multipart\/alternative; boundary="Ca"/); assert.match(m, /text\/plain/); assert.match(m, /text\/html/);
+  const conAllegato = costruisciEmail({ da: 'a@esempio.it', a: 'b@esempio.it', oggetto: 'x', testo: 'Ciao', html: '<b>Ciao</b>', allegati: [{ nome: 'f.pdf', mime: 'application/pdf', byte: new Uint8Array([1]) }] }, 'C');
+  assert.match(conAllegato, /multipart\/mixed; boundary="C"[\s\S]*--C\r\nContent-Type: multipart\/alternative[\s\S]*--Ca--[\s\S]*--C--/);
+  // Notifiche e newsletter dalle intestazioni, pubblicità dalle etichette di Gmail.
+  const g = (headers, labelIds = []) => leggiGmail({ id: '1', threadId: 't', internalDate: '0', labelIds, payload: { headers, mimeType: 'text/plain', body: { data: '' } } });
+  assert.equal(g([{ name: 'From', value: 'noreply@banca.it' }]).automatico, true);
+  assert.equal(g([{ name: 'From', value: 'x@lista.it' }, { name: 'List-Id', value: 'soci' }]).automatico, true);
+  assert.equal(g([{ name: 'From', value: 'anna@esempio.it' }, { name: 'Auto-Submitted', value: 'no' }]).automatico, false);
+  assert.equal(g([{ name: 'From', value: 'promo@negozio.it' }], ['CATEGORY_PROMOTIONS']).pubblicita, true);
+  assert.equal(leggiOutlook({ from: { emailAddress: { address: 'avvisi@servizio.it' } }, internetMessageHeaders: [{ name: 'Precedence', value: 'bulk' }] }).automatico, true);
+  assert.equal(ammesso('Anna@esempio.it', [{ tipo: 'ammetti', valore: 'anna@esempio.it' }]), true);
+  // Parti da completare: con una parola dentro, non i numeri tra parentesi.
+  assert.deepEqual(daCompletare('Ci vediamo [da completare: orario], nota [1].'), ['[da completare: orario]']);
+  // La risposta dell'AI: valori sbagliati non fanno danni, nel dubbio serve una risposta.
+  assert.deepEqual(validaSmista({ pubblicita: 'sì', sintesi: '  Anna  chiede  la ricevuta. ' }), { pubblicita: false, serve: true, sintesi: 'Anna chiede la ricevuta.' });
+  assert.equal(validaSmista({ serve_risposta: false }).serve, false);
+  assert.equal(validaSmista(null), null);
+});

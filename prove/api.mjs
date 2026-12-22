@@ -285,7 +285,16 @@ if (CARTELLA) {
   const { chiave: kApp } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzDonor' });
   await chiama('POST', '/v1/messaggi', { app: 'JazzDonor', oggetto: 'Nuova donazione', testo: 'Pierre Faux ha donato 50,00 €' }, { senzaCookie: true, headers: { authorization: `Bearer ${kApp}` } });
   assert.ok((await chiama('GET', `${O}/posta`)).fili.find(x => x.fonte === 'app' && x.cartella === 'jazz').testo.includes('50,00'));
-  passo('inbox come JazzGrant: cartelle, bozza salvata, azioni su più conversazioni, scarto confermato, mittenti esclusi, lingue, risposta automatica, comunicazioni col consenso, messaggi da altre app');
+  // Editor: la nota in HTML si salva come testo; le parti da completare fermano l'invio; la firma si sceglie solo per una casella collegata.
+  const nota = await chiama('POST', `${O}/posta/invia`, { canale: 'jazz', filo: 'jazz:editor', html: '<p>Chiamare <b>Anna</b></p><script>x</script><ul><li>entro venerdì</li></ul>' });
+  const conNota = await chiama('GET', `${O}/posta/filo/jazz%3Aeditor`);
+  assert.equal(conNota.messaggi.find(m => m.id === nota.id).testo, 'Chiamare Anna\n- entro venerdì');
+  const bloccata = await chiama('POST', `${O}/posta/invia`, { canale: 'telegram', filo: 'telegram:1', html: '<p>Ci vediamo [da completare: orario]</p>' }, { atteso: 400 });
+  assert.match(bloccata.errore, /parentesi quadre/);
+  await chiama('PUT', `${O}/posta/firma/nessuno%40esempio.it`, { scelta: 'mia', testo: 'Circolo' }, { atteso: 404 });
+  await chiama('PUT', `${O}/posta/firma/nessuno%40esempio.it`, { scelta: 'javascript:x' }, { atteso: 400 });
+  assert.ok('sintesi' in (await chiama('GET', `${O}/posta`)).fili[0]);
+  passo('inbox come JazzGrant: cartelle, editor in HTML, parti da completare, firma, bozza salvata, azioni su più conversazioni, scarto confermato, mittenti esclusi, lingue, risposta automatica, comunicazioni col consenso, messaggi da altre app');
 }
 passo('AI e connettori: chiavi controllate, AI spenta senza chiavi, webhook Telegram e WhatsApp con firma, segreti mai mostrati');
 
