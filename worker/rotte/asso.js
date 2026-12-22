@@ -4,6 +4,7 @@ import { centesimi, validaPagamento, prossimaRicevuta, avvisoContanti, statoQuot
 import { calcolaScadenze } from '../../logica/scadenze.js';
 import { personeDaCsv, RUOLI } from '../../logica/csv.js';
 import { TIPI, CINQUE_MILLE, moduli, profilo } from '../../logica/ente.js';
+import { CERTIFICATI, calendarioIcs } from '../../logica/certificati.js';
 import { validaProprieta, validaValori, chiaveRuolo, RUOLI_FISSI, COLORI } from '../../logica/proprieta.js';
 import { oggiRoma, anno as annoDi } from '../../logica/date.js';
 import { Errore, json, testo, data, scelta, id, rotta } from '../http.js';
@@ -54,7 +55,8 @@ const campiEnte = c => ({
   chiusura: /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(c.chiusura || '12-31') ? c.chiusura || '12-31' : (() => { throw new Errore('Chiusura dell\'esercizio non valida (MM-GG).'); })(),
   runts: c.runts ? 1 : 0, rasd: c.rasd ? 1 : 0, cinque_mille: scelta(c.cinque_mille || 'no', CINQUE_MILLE, '5 per mille'),
 });
-export const conModuli = o => o && ({ ...o, moduli: moduli(o), ...profilo(o) });
+// L'impronta del calendario non esce: si dice solo se il link esiste.
+export const conModuli = o => o && ({ ...o, ics: !!o.ics, moduli: moduli(o), ...profilo(o) });
 rotta('GET', '/api/org', 'utente', async ({ db, utente }) => {
   const { results } = utente.ruolo === 'admin'
     ? await db.prepare('SELECT * FROM organizzazioni ORDER BY nome').all()
@@ -235,8 +237,11 @@ crud('cariche', 'cariche', c => {
   return v;
 }, { select: `SELECT k.*, ${nomeCompleto} AS nome FROM cariche k JOIN persone p ON p.id = k.persona_id WHERE k.org_id = ? ORDER BY k.al IS NOT NULL, k.organo, k.dal` });
 crud('polizze', 'polizze', c => ({ compagnia: testo(c.compagnia, 'compagnia', { obbligatorio: true }), scadenza: data(c.scadenza, 'scadenza'), note: testo(c.note, 'note', { max: 1000 }) }));
-crud('sport', 'sport', c => ({ persona_id: id(c.persona_id), tipo: scelta(c.tipo, ['tessera', 'certificato'], 'Tipo'), ente: testo(c.ente, 'federazione o ente'),
-  numero: testo(c.numero, 'numero', { max: 40 }), agonistico: c.agonistico ? 1 : 0, scadenza: data(c.scadenza, 'scadenza') }),
+crud('sport', 'sport', c => {
+  const tipo = scelta(c.tipo, ['tessera', 'certificato'], 'Tipo'), categoria = tipo === 'certificato' ? scelta(c.categoria || 'non_agonistico', Object.keys(CERTIFICATI), 'Tipo di certificato') : null;
+  return { persona_id: id(c.persona_id), tipo, categoria, ente: testo(c.ente, 'federazione o ente'), numero: testo(c.numero, 'numero', { max: 40 }),
+    agonistico: ['agonistico', 'agonistico_disabili'].includes(categoria) ? 1 : 0, scadenza: data(c.scadenza, 'scadenza') };
+},
 { select: `SELECT s.*, ${nomeCompleto} AS nome FROM sport s JOIN persone p ON p.id = s.persona_id WHERE s.org_id = ? ORDER BY s.scadenza IS NULL, s.scadenza` });
 crud('altre', 'scadenze_altre', c => ({ data: data(c.data, 'scadenza', true), cosa: testo(c.cosa, 'cosa', { obbligatorio: true }) }));
 
@@ -274,17 +279,32 @@ rotta('DELETE', '/api/org/:slug/verbali/:vid', 'scrive', async ({ db, org, p: { 
 });
 
 // Scadenze: calcolate dalle regole di logica/scadenze.js sui dati dell'ente.
-rotta('GET', '/api/org/:slug/scadenze', 'org', async ({ db, org }) => {
+export async function scadenzeDi(db, org) {
   const oggi = oggiRoma(), q = (s, ...b) => db.prepare(s).bind(org.id, ...b).all().then(r => r.results);
-  const [cariche, verbali, sport, polizze, altre, fatte, [{ n }], quote] = await Promise.all([
+  const [cariche, verbali, sport, polizze, altre, fatte, [{ n }], quote, persone] = await Promise.all([
     q(`SELECT k.*, ${nomeCompleto} AS nome FROM cariche k JOIN persone p ON p.id = k.persona_id WHERE k.org_id = ?`),
     q('SELECT id, numero, data, modifica_statuto, stato FROM verbali WHERE org_id = ?'),
-    q(`SELECT s.*, ${nomeCompleto} AS nome FROM sport s JOIN persone p ON p.id = s.persona_id WHERE s.org_id = ?`),
+    q(`SELECT s.*, ${nomeCompleto} AS nome, p.email, p.telefono FROM sport s JOIN persone p ON p.id = s.persona_id WHERE s.org_id = ?`),
     q('SELECT * FROM polizze WHERE org_id = ?'), q('SELECT * FROM scadenze_altre WHERE org_id = ?'), q('SELECT chiave FROM scadenze_fatte WHERE org_id = ?'),
     q("SELECT count(*) AS n FROM ruoli r JOIN persone p ON p.id = r.persona_id WHERE p.org_id = ? AND r.ruolo = 'volontario' AND r.non_occasionale = 1"),
-    quoteAnno(db, org.id, annoDi(oggi))]);
-  return calcolaScadenze({ ente: org, cariche, verbali, sport, polizze, altre, volontari_non_occasionali: n, quote }, new Set(fatte.map(f => f.chiave)), oggi);
+    quoteAnno(db, org.id, annoDi(oggi)),
+    q(`SELECT p.id, ${nomeCompleto} AS nome, p.email, p.telefono, p.tessera_scadenza, p.doc_scadenza FROM persone p WHERE p.org_id = ? AND (p.tessera_scadenza IS NOT NULL OR p.doc_scadenza IS NOT NULL)`)]);
+  return calcolaScadenze({ ente: org, cariche, verbali, sport, polizze, altre, volontari_non_occasionali: n, quote, persone }, new Set(fatte.map(f => f.chiave)), oggi);
+}
+rotta('GET', '/api/org/:slug/scadenze', 'org', ({ db, org }) => scadenzeDi(db, org));
+
+// Calendario .ics: un link segreto per ente, da aggiungere a Google Calendar, Outlook o al telefono. Rifarlo spegne il vecchio.
+rotta('POST', '/api/org/:slug/calendario', 'admin', async ({ db, org, url }) => {
+  const t = auth.token();
+  await db.prepare('UPDATE organizzazioni SET ics = ? WHERE id = ?').bind(await auth.sha(t), org.id).run();
+  return { link: `${url.origin}/api/calendario/${t}.ics` };
 });
+rotta('GET', '/api/calendario/:file', 'pubblico', async ({ db, p }) => {
+  const t = p.file.replace(/\.ics$/, ''), o = /^[\w-]{20,}$/.test(t) && await db.prepare('SELECT * FROM organizzazioni WHERE ics = ?').bind(await auth.sha(t)).first();
+  if (!o) throw new Errore('Calendario non trovato.', 404);
+  return new Response(calendarioIcs(o.nome, await scadenzeDi(db, o)), { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store' } });
+});
+rotta('DELETE', '/api/org/:slug/calendario', 'admin', async ({ db, org }) => { await db.prepare('UPDATE organizzazioni SET ics = NULL WHERE id = ?').bind(org.id).run(); return { ok: true }; });
 rotta('POST', '/api/org/:slug/scadenze/fatta', 'scrive', async ({ db, org, corpo }) => {
   await db.prepare('INSERT OR IGNORE INTO scadenze_fatte (org_id, chiave) VALUES (?, ?)').bind(org.id, testo(corpo.chiave, 'chiave', { obbligatorio: true })).run();
   return { ok: true };

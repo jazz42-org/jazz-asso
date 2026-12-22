@@ -165,3 +165,17 @@ test('proprietà come Notion: tipi, opzioni con colori, valori controllati', () 
   assert.throws(() => validaValori(prop, { 4: '2027-02-30' }), /Visita/);
   assert.equal(chiaveRuolo('Allenatore Under-14 è'), 'allenatore-under-14-e');
 });
+
+import { testoSollecito, linkWhatsapp, calendarioIcs } from './certificati.js';
+test('solleciti e calendario .ics', () => {
+  assert.match(testoSollecito({ nome: 'Carla', cosa: 'il certificato medico agonistico', scadenza: '2027-01-05', ente: 'Polisportiva Finta' }, '2026-12-22'), /^Ciao Carla, scade il 05\/01\/2027 il certificato/);
+  assert.match(testoSollecito({ nome: 'Carla', cosa: 'x', scadenza: '2026-12-01', ente: 'E' }, '2026-12-22'), /è scaduto.*Finché/);
+  assert.equal(linkWhatsapp('333 123 4567', 'ciao a te'), 'https://wa.me/393331234567?text=ciao%20a%20te');
+  assert.equal(linkWhatsapp('+33 6 12 34 56 78', 'x'), 'https://wa.me/33612345678?text=x');
+  assert.equal(linkWhatsapp('', 'x'), null);
+  const c = calendarioIcs('Circolo, Finto', [{ chiave: 'rasd-2027', data: '2027-01-31', cosa: 'Registro; attività sportive', fonte: { url: 'https://esempio.it' } }], new Date('2026-12-22T10:00:00Z'));
+  assert.match(c, /DTSTART;VALUE=DATE:20270131\r\nDTEND;VALUE=DATE:20270201/);
+  assert.match(c, /SUMMARY:Registro\\; attività sportive/);
+  assert.match(c, /X-WR-CALNAME:Scadenze Circolo\\, Finto/);
+  assert.ok(c.split('\r\n').every(r => r.length <= 75));
+});

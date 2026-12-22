@@ -177,6 +177,25 @@ await chiama('DELETE', `${O}/ruoli/allenatore`);
 assert.equal((await chiama('GET', `${O}/persone?ruolo=allenatore`)).length, 0);
 passo('proprietà con colori, ruoli personalizzati, documento e tessera, proprietà del libro soci');
 
+// Certificati, solleciti, calendario
+await chiama('POST', `${O}/sport`, { persona_id: carla.id, tipo: 'certificato', categoria: 'inventato', scadenza: '2027-03-01' }, { atteso: 400 });
+await chiama('POST', `${O}/sport`, { persona_id: carla.id, tipo: 'certificato', categoria: 'elevato_impegno', scadenza: '2027-03-01' });
+const sc = await chiama('GET', `${O}/scadenze`);
+const cert = sc.find(x => x.cosa.startsWith('Certificato medico elevato impegno'));
+assert.ok(cert, 'il tipo di certificato compare nella scadenza');
+assert.equal(cert.sollecito.persona.id, carla.id);
+assert.ok(sc.some(x => x.tipo === 'persone' && x.data === '2027-08-31'), 'la tessera della rubrica è una scadenza');
+assert.ok(sc.some(x => x.tipo === 'persone' && x.data === '2030-05-01'), "il documento d'identità è una scadenza");
+const { link: linkIcs } = await chiama('POST', `${O}/calendario`, {});
+const cal = await fetch(linkIcs);
+assert.equal(cal.status, 200); assert.match(cal.headers.get('content-type'), /text\/calendar/);
+const ics = await cal.text();
+assert.match(ics, /BEGIN:VCALENDAR/); assert.match(ics, /SUMMARY:Certificato medico elevato impegno/);
+assert.equal((await chiama('GET', '/org')).find(o => o.slug === ente.slug).ics, true);
+await chiama('POST', `${O}/calendario`, {});
+assert.equal((await fetch(linkIcs)).status, 404, 'rifare il link spegne il vecchio');
+passo('certificati per tipo, solleciti pronti, tessere e documenti in scadenza, calendario .ics con link segreto');
+
 await chiama('POST', '/auth/esci', {});
 await chiama('GET', '/org', undefined, { atteso: 401 });
 passo('uscita');

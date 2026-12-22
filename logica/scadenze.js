@@ -1,5 +1,6 @@
 // Lo scadenzario: tutte le regole in un posto solo, ognuna con la sua fonte ufficiale.
 // Ogni scadenza ha una chiave stabile: segnarla come fatta fa comparire la successiva.
+import { CERTIFICATI } from './certificati.js';
 import { piuGiorni, anno } from './date.js';
 import { profilo } from './ente.js';
 
@@ -65,9 +66,17 @@ export function calcolaScadenze(dati, fatte = new Set(), oggi) {
     metti({ chiave: `cinque-mille-${y}`, data: ritardo ? `${y}-09-30` : `${y}-04-10`, cosa: ritardo ? `${cosa}: in ritardo, con 250 € di sanzione` : cosa, tipo: 'cinque_mille' }, fonte);
   }
 
+  const persona = d => ({ id: d.persona_id, nome: d.nome, email: d.email, telefono: d.telefono });
   if (asd) for (const d of dati.sport || []) if (d.scadenza) {
     const chiave = `sport-${d.id}-${d.scadenza}`;
-    if (!fatte.has(chiave)) metti({ chiave, data: d.scadenza, cosa: `${d.tipo === 'tessera' ? 'Tessera' : 'Certificato medico'} di ${d.nome}`, tipo: 'sport' });
+    const cosa = d.tipo === 'tessera' ? `la tessera${d.ente ? ' ' + d.ente : ''}` : `il certificato medico${CERTIFICATI[d.categoria] ? ' ' + CERTIFICATI[d.categoria].nome.toLowerCase() : ''}`;
+    if (!fatte.has(chiave)) metti({ chiave, data: d.scadenza, cosa: `${cosa[3].toUpperCase()}${cosa.slice(4)} di ${d.nome}`, tipo: 'sport', sollecito: { cosa, persona: persona(d) } });
+  }
+
+  // Tessera dell'associazione e documento d'identità scritti nella scheda della persona.
+  for (const p of dati.persone || []) for (const [campo, cosa] of [['tessera_scadenza', 'la tessera dell\'associazione'], ['doc_scadenza', 'il documento d\'identità']]) if (p[campo]) {
+    const chiave = `persona-${p.id}-${campo}-${p[campo]}`;
+    if (!fatte.has(chiave)) metti({ chiave, data: p[campo], cosa: `${cosa[3].toUpperCase()}${cosa.slice(4)} di ${p.nome}`, tipo: 'persone', sollecito: { cosa, persona: persona({ ...p, persona_id: p.id }) } });
   }
 
   if (ets) {
