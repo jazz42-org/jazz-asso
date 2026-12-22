@@ -136,3 +136,72 @@ export function ScegliPersona({ valore, cambia, ruolo, etichetta = 'Persona' }) 
       </select>
     </Campo>);
 }
+
+// --- Tema: chiaro di default, scuro a scelta; la chiave jazz-tema è comune a tutte le app Jazz ---
+export function applicaTema(t) {
+  localStorage.setItem('jazz-tema', t);
+  document.documentElement.dataset.tema = t === 'sistema' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'scuro' : 'chiaro') : t;
+  dispatchEvent(new Event('jazz-tema'));
+}
+
+// Logo dell'ente, se c'è. L'indirizzo cambia a ogni caricamento, così il browser non tiene quello vecchio.
+export const Logo = ({ org, className = '' }) => org?.logo
+  ? <img className={`logo ${org.logo_fondo === 'scuro' ? 'logo--scuro ' : ''}${className}`} src={`/api/org/${org.slug}/logo?v=${encodeURIComponent(org.logo)}`} alt="" /> : null;
+
+// Etichetta colorata come in Notion (scelte, ruoli personalizzati).
+export const Colore = ({ colore = 'grigio', children }) => <span className={`tag tag--${colore}`}>{children}</span>;
+
+// Manda un file al server: grezzo, con il nome in un'intestazione (vedi worker/index.js).
+export async function caricaFile(percorso, file) {
+  const r = await fetch('/api' + percorso, { method: 'POST', body: file, headers: { 'x-jazz-file': encodeURIComponent(file.name), 'content-type': file.type || 'application/octet-stream' } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.errore || `Errore ${r.status}`);
+  return d;
+}
+
+// Il testo di un PDF lo legge il browser: niente servizi esterni, e il server non deve aprire PDF.
+export async function testoPdf(file) {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, pagine = [];
+  for (let i = 1; i <= Math.min(doc.numPages, 300); i++) pagine.push((await (await doc.getPage(i)).getTextContent()).items.map(x => x.str + (x.hasEOL ? '\n' : ' ')).join(''));
+  return pagine.join('\n\n').trim();
+}
+
+const ACCETTA = '.pdf,.doc,.docx,.odt,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.csv,.xml,.txt,.md,.json,.png,.jpg,.jpeg,.webp';
+const dimensione = b => b > 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+
+// Allegati di qualsiasi oggetto (ente, statuto, persona, verbale, quote...): carica, apri, togli. Da Google Drive con il connettore.
+export function Allegati({ ambito, rif, titolo = 'Documenti', vuoto = 'Nessun documento.', uno = false }) {
+  const { org } = useOrg();
+  const puo = usePuoScrivere();
+  const percorso = `/org/${org.slug}/documenti?ambito=${ambito}${rif ? `&rif=${rif}` : ''}`;
+  const d = useDati(percorso);
+  const [stato, setStato] = useState(''), [errore, setErrore] = useState('');
+  const carica = async lista => {
+    setErrore('');
+    for (const f of lista) {
+      try {
+        setStato(`Carico ${f.name}…`);
+        const doc = await caricaFile(percorso, f);
+        if (/\.pdf$/i.test(f.name)) { setStato(`Leggo il testo di ${f.name}…`); const t = await testoPdf(f).catch(() => ''); await api(`/org/${org.slug}/documenti/${doc.id}/testo`, { metodo: 'PUT', dati: { testo: t } }); }
+      } catch (e) { setErrore(`${f.name}: ${e.message}`); }
+    }
+    setStato(''); d.ricarica();
+  };
+  const togli = async x => { if (!confirm(`Togliere «${x.nome}»?`)) return; await api(`/org/${org.slug}/documenti/${x.id}`, { metodo: 'DELETE' }); d.ricarica(); };
+  const pieni = (d.dati || []).length;
+  return (
+    <div className="allegati">
+      <div className="allegati__testa"><span className="campo__etichetta">{titolo}</span>
+        {puo && !(uno && pieni) && <label className="btn btn--piccolo">Carica<input type="file" hidden multiple={!uno} accept={ACCETTA} onChange={e => { carica([...e.target.files]); e.target.value = ''; }} /></label>}</div>
+      {stato && <p className="tabella__meta" role="status">{stato}</p>}
+      <Errore testo={errore} />
+      {!pieni ? <p className="tabella__meta">{d.caricamento ? 'Carico…' : vuoto}</p> : (
+        <ul className="allegati__lista">{d.dati.map(x => (
+          <li key={x.id}><a href={`/api/org/${org.slug}/documenti/${x.id}/file?vedi`} target="_blank" rel="noreferrer">{x.nome}</a>
+            <span className="tabella__meta">{dimensione(x.byte)}{x.letto ? '' : ', testo non letto'}{x.fonte !== 'caricato' ? `, da ${x.fonte}` : ''}</span>
+            {puo && <button type="button" className="btn btn--piccolo btn--testo" onClick={() => togli(x)} aria-label={`Togli ${x.nome}`}>Togli</button>}</li>))}
+        </ul>)}
+    </div>);
+}

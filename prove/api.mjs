@@ -125,6 +125,58 @@ await chiama('DELETE', `${O}/chiavi/${kk.id}`);
 await chiama('GET', '/v1/rubrica', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` }, atteso: 401 });
 passo('rubrica per le app: chiave, filtro sul consenso, niente dati sensibili, revoca');
 
+// Preferenze, file, logo, Cerca
+await chiama('PUT', '/io/preferenze', { tema: 'viola' }, { atteso: 400 });
+assert.equal((await chiama('PUT', '/io/preferenze', { tema: 'scuro' })).tema, 'scuro');
+assert.equal((await chiama('GET', '/io/preferenze')).tema, 'scuro');
+const manda = async (percorso, nome, corpo, tipo, atteso = 200) => {
+  const r = await fetch(BASE + '/api' + percorso, { method: 'POST', headers: { cookie, 'x-jazz-file': encodeURIComponent(nome), 'content-type': tipo }, body: corpo });
+  const d = await r.json().catch(() => ({})); assert.equal(r.status, atteso, `file ${nome}: ${r.status} ${JSON.stringify(d)}`); return d;
+};
+const doc = await manda(`${O}/documenti?ambito=statuto`, 'statuto finto.xml', '<statuto><art>Scopo: musica jazzistica</art><art>Sede: Città Finta</art></statuto>', 'text/xml');
+assert.ok(doc.id);
+await manda(`${O}/documenti?ambito=statuto`, 'virus.exe', 'MZ', 'application/octet-stream', 415);
+assert.equal((await chiama('GET', `${O}/documenti?ambito=statuto`)).length, 1);
+assert.match((await chiama('GET', `${O}/documenti/${doc.id}/testo`)).testo, /jazzistica Sede/);
+const scarica = await fetch(`${BASE}/api${O}/documenti/${doc.id}/file`, { headers: { cookie } });
+assert.equal(scarica.status, 200); assert.match(scarica.headers.get('content-disposition'), /attachment/); assert.match(await scarica.text(), /<statuto>/);
+const trovati = await chiama('GET', '/cerca?q=jazzistica');
+assert.ok(trovati.some(x => x.gruppo === 'Documenti' && x.a === `/documento/${doc.id}`));
+assert.ok((await chiama('GET', '/cerca?q=finta')).some(x => x.gruppo === 'Persone'));
+const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+await manda(`${O}/logo`, 'logo.png', 'non sono un png', 'image/png', 415);
+await manda(`${O}/logo?fondo=scuro`, 'logo.png', png, 'image/png');
+const conLogo = (await chiama('GET', '/org')).find(o => o.slug === ente.slug);
+assert.ok(conLogo.logo); assert.equal(conLogo.logo_fondo, 'scuro');
+assert.equal((await fetch(`${BASE}/api${O}/logo`, { headers: { cookie } })).status, 200);
+await chiama('DELETE', `${O}/documenti/${doc.id}`);
+assert.equal((await chiama('GET', `${O}/documenti?ambito=statuto`)).length, 0);
+passo('preferenze, statuto XML con testo letto, file vietato, download, Cerca nel testo, logo PNG controllato');
+
+// Rubrica come Notion
+await chiama('POST', `${O}/proprieta/persone`, { nome: 'Squadra', tipo: 'scelta', opzioni: [{ valore: 'Under 14', colore: 'blu' }, { valore: 'Senior', colore: 'verde' }] });
+const [squadra] = await chiama('GET', `${O}/proprieta/persone`);
+assert.equal(squadra.opzioni[0].colore, 'blu');
+const ruoli = await chiama('POST', `${O}/ruoli`, { nome: 'Allenatore', colore: 'viola' });
+assert.equal(ruoli[0].chiave, 'allenatore');
+await chiama('POST', `${O}/ruoli`, { nome: 'Volontario' }, { atteso: 400 });
+const carla = (await chiama('GET', `${O}/persone`)).find(p => p.nome === 'Carla');
+await chiama('PUT', `${O}/persone/${carla.id}`, { ...carla, extra: { [squadra.id]: 'Junior' } }, { atteso: 400 });
+await chiama('PUT', `${O}/persone/${carla.id}`, { ...carla, ruoli: ['inventato'] }, { atteso: 400 });
+const c2 = await chiama('PUT', `${O}/persone/${carla.id}`, { ...carla, ruoli: ['tesserato', 'allenatore'], extra: { [squadra.id]: 'Senior' },
+  doc_tipo: 'carta_identita', doc_numero: 'FINTO000', doc_scadenza: '2030-05-01', tessera_numero: 'T-1', tessera_emessa: '2026-09-01', tessera_scadenza: '2027-08-31' });
+assert.equal(c2.extra[squadra.id], 'Senior'); assert.equal(c2.tessera_scadenza, '2027-08-31');
+assert.deepEqual(c2.ruoli.sort(), ['allenatore', 'tesserato']);
+assert.equal((await chiama('GET', `${O}/persone?ruolo=allenatore`)).length, 1);
+await chiama('POST', `${O}/proprieta/libro`, { nome: 'Quota agevolata', tipo: 'spunta' });
+const [agev] = await chiama('GET', `${O}/proprieta/libro`);
+const voce = (await chiama('GET', `${O}/libro`)).find(v => !v.recesso);
+await chiama('PUT', `${O}/libro/${voce.id}/extra`, { extra: { [agev.id]: true } });
+assert.equal((await chiama('GET', `${O}/libro`)).find(v => v.id === voce.id).extra[agev.id], true);
+await chiama('DELETE', `${O}/ruoli/allenatore`);
+assert.equal((await chiama('GET', `${O}/persone?ruolo=allenatore`)).length, 0);
+passo('proprietà con colori, ruoli personalizzati, documento e tessera, proprietà del libro soci');
+
 await chiama('POST', '/auth/esci', {});
 await chiama('GET', '/org', undefined, { atteso: 401 });
 passo('uscita');

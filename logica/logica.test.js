@@ -150,3 +150,18 @@ test('CSV: punto e virgola di Excel, virgolette, date italiane, errori per riga'
   assert.deepEqual(errori, ['Riga 4: manca il nome.', 'Riga 5: email non valida.', 'Riga 6: data di nascita non valida.', 'Riga 7: ruolo "capo" sconosciuto (socio, volontario, tesserato, contatto).']);
   assert.match(personeDaCsv('email\na@b.it').errori[0], /colonna/);
 });
+
+import { validaProprieta, validaValori, chiaveRuolo } from './proprieta.js';
+test('proprietà come Notion: tipi, opzioni con colori, valori controllati', () => {
+  const p = validaProprieta({ nome: ' Squadra ', tipo: 'scelta', opzioni: [{ valore: 'Under 14', colore: 'blu' }, { valore: 'under 14', colore: 'rosso' }, { valore: 'Senior', colore: 'fucsia' }, { valore: '' }] });
+  assert.deepEqual(p, { nome: 'Squadra', tipo: 'scelta', opzioni: [{ valore: 'Under 14', colore: 'blu' }, { valore: 'Senior', colore: 'grigio' }] });
+  assert.throws(() => validaProprieta({ nome: 'X', tipo: 'formula' }), /Tipo/);
+  assert.throws(() => validaProprieta({ nome: '', tipo: 'testo' }), /nome/);
+  const prop = [{ id: 1, nome: 'Squadra', tipo: 'scelta', opzioni: p.opzioni }, { id: 2, nome: 'Taglia', tipo: 'scelte', opzioni: [{ valore: 'M' }, { valore: 'L' }] },
+    { id: 3, nome: 'Altezza', tipo: 'numero' }, { id: 4, nome: 'Visita', tipo: 'data' }, { id: 5, nome: 'Privacy', tipo: 'spunta' }, { id: 6, nome: 'Sito', tipo: 'link' }];
+  assert.deepEqual(validaValori(prop, { 1: 'Senior', 2: ['M', 'M'], 3: '1,72', 4: '2027-01-10', 5: false, 6: 'https://esempio.it', 99: 'sparisce' }), { 1: 'Senior', 2: ['M'], 3: 1.72, 4: '2027-01-10', 6: 'https://esempio.it' });
+  assert.throws(() => validaValori(prop, { 1: 'Junior' }), /Squadra/);
+  assert.throws(() => validaValori(prop, { 6: 'javascript:alert(1)' }), /Sito/);
+  assert.throws(() => validaValori(prop, { 4: '2027-02-30' }), /Visita/);
+  assert.equal(chiaveRuolo('Allenatore Under-14 è'), 'allenatore-under-14-e');
+});

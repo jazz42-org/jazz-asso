@@ -1,7 +1,7 @@
-// Impostazioni (solo amministratore): persone che entrano e chiavi delle altre app Jazz per la rubrica.
+// Impostazioni: Aspetto per tutti; accessi e chiavi delle altre app Jazz solo per l'amministratore.
 import { useState } from 'react';
 import { api } from '../api.js';
-import { useOrg, useDati, Stati, Testata, Campo, useModulo, Errore, Invia, useIo, dataBreve } from '../ui.jsx';
+import { useOrg, useDati, Stati, Testata, Campo, useModulo, Errore, Invia, useIo, dataBreve, applicaTema } from '../ui.jsx';
 
 const RUOLI = { admin: 'Amministratore', membro: 'Membro', lettore: 'Sola lettura' };
 
@@ -68,6 +68,20 @@ function Chiavi() {
     </section>);
 }
 
+// Chiaro di default, come tutte le app Jazz; la scelta resta sul server e vale su ogni computer.
+function Aspetto() {
+  const [tema, setTema] = useState(localStorage.getItem('jazz-tema') || 'chiaro');
+  const scegli = t => { setTema(t); applicaTema(t); api('/io/preferenze', { metodo: 'PUT', dati: { tema: t } }).catch(() => {}); };
+  return (
+    <section className="foglio modulo"><h2 className="sezione__titolo">Aspetto</h2>
+      <fieldset className="scelte scelte--riga"><legend className="campo__etichetta">Tema</legend>
+        {[['chiaro', 'Chiaro'], ['scuro', 'Scuro'], ['sistema', 'Come il computer']].map(([k, n]) =>
+          <label key={k} className="scelta"><input type="radio" name="tema" checked={tema === k} onChange={() => scegli(k)} /><span>{n}</span></label>)}
+      </fieldset></section>);
+}
+
 export default function Impostazioni() {
-  return (<><Testata titolo="Impostazioni" sotto="Chi entra in JazzAsso e quali app leggono la rubrica." /><Utenti /><Chiavi /></>);
+  const admin = useIo()?.ruolo === 'admin';
+  return (<><Testata titolo="Impostazioni" sotto={admin ? 'Aspetto, chi entra in JazzAsso e quali app leggono la rubrica.' : 'Aspetto di JazzAsso.'} />
+    <Aspetto />{admin && <><Utenti /><Chiavi /></>}</>);
 }

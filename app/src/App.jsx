@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, usePercorso, vai } from './router.jsx';
 import { api } from './api.js';
-import { OrgProvider, IoProvider, useOrg, useDati, Stati, Disco, Campo, CampoPassword, useModulo, Errore, Invia } from './ui.jsx';
+import { OrgProvider, IoProvider, useOrg, useDati, Stati, Disco, Campo, CampoPassword, useModulo, Errore, Invia, Logo, applicaTema } from './ui.jsx';
+import Cerca from './Cerca.jsx';
 import Scadenze from './moduli/Scadenze.jsx';
 import Rubrica from './moduli/Rubrica.jsx';
 import Libro from './moduli/Libro.jsx';
@@ -26,7 +27,9 @@ const SEZIONI = {
   sport: { a: '/sport', nome: 'Sport', C: Sport, i: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3.5 9h17M3.5 15h17M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18' },
   ente: { a: '/ente', nome: 'Ente', C: Ente, i: 'M4 21V5l8-2v18M12 9h8v12M8 8v1M8 12v1M8 16v1M16 13v1M16 17v1M3 21h18' },
 };
-const IMPOSTAZIONI = { a: '/impostazioni', nome: 'Impostazioni', C: Impostazioni, i: 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' };
+// L'ingranaggio, lo stesso di JazzGrant.
+const IMPOSTAZIONI = { a: '/impostazioni', nome: 'Impostazioni', C: Impostazioni, i: 'M9.9 5.3L10.2 2.6L13.8 2.6L14.1 5.3L15.3 5.8L17.4 4.1L19.9 6.6L18.2 8.7L18.7 9.9L21.4 10.2L21.4 13.8L18.7 14.1L18.2 15.3L19.9 17.4L17.4 19.9L15.3 18.2L14.1 18.7L13.8 21.4L10.2 21.4L9.9 18.7L8.7 18.2L6.6 19.9L4.1 17.4L5.8 15.3L5.3 14.1L2.6 13.8L2.6 10.2L5.3 9.9L5.8 8.7L4.1 6.6L6.6 4.1L8.7 5.8zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6' };
+export const CERCA = 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4';
 const Icona = ({ d }) => <svg className="icona" viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
 
 // --- Schermate senza sessione ---
@@ -84,19 +87,19 @@ function Spazio({ io }) {
   return (
     <div className="spazio" ref={radice}>
       <button type="button" className="spazio__pulsante" aria-expanded={aperto} aria-controls="spazio-menu" onClick={() => setAperto(!aperto)}>
-        <Disco className="spazio__disco" /><span className="spazio__nome">Jazz<small>{org?.nome || 'Nessun ente'}</small></span>
+        {org?.logo ? <Logo org={org} className="spazio__disco spazio__logo" /> : <Disco className="spazio__disco" />}<span className="spazio__nome">Jazz<small>{org?.nome || 'Nessun ente'}</small></span>
         <svg className="icona" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg></button>
       <div className="spazio__menu" id="spazio-menu" hidden={!aperto}>
-        {elenco.dati?.length > 1 && <label className="campo"><span className="campo__etichetta">Ente su cui lavori</span>
-          <select value={org?.slug || ''} onChange={e => { scegli(e.target.value); setAperto(false); }}>
-            {elenco.dati.map(o => <option key={o.slug} value={o.slug}>{o.nome}</option>)}</select></label>}
+        {elenco.dati?.length > 0 && <div className="spazio__enti"><span className="campo__etichetta">Associazione su cui lavori</span>
+          {elenco.dati.map(o => <button key={o.slug} type="button" className="spazio__ente" aria-current={o.slug === org?.slug || undefined} onClick={() => { scegli(o.slug); setAperto(false); }}>
+            <Logo org={o} /><span>{o.nome}</span></button>)}</div>}
         {io.ruolo === 'admin' && <Link a="/ente/nuovo" className="btn btn--piccolo" onClick={() => setAperto(false)}>Aggiungi un ente</Link>}
         <div className="utente"><span className="utente__nome">{io.nome}</span><button type="button" className="btn btn--testo btn--piccolo" onClick={esci}>Esci</button></div>
       </div>
     </div>);
 }
 
-function Barra({ io, sezioni, sez }) {
+function Barra({ io, sezioni, sez, apriCerca }) {
   const [aperta, setAperta] = useState(false);
   const { percorso } = usePercorso();
   useEffect(() => setAperta(false), [percorso]);
@@ -108,12 +111,13 @@ function Barra({ io, sezioni, sez }) {
           <Icona d="M4 7h16M4 12h16M4 17h16" /><span className="visually-hidden">Menu</span></button>
       </div>
       <div className="barra__corpo" id="barra-corpo" data-aperta={aperta}>
+        <button type="button" className="voce" onClick={apriCerca}><Icona d={CERCA} />Cerca<kbd>Ctrl K</kbd></button>
         <Link a="/scadenze" className="voce voce--app"><Disco className="voce__disco" />Asso<span className="catalogo">{CATALOGO}</span></Link>
         <nav className="viste" aria-label="Viste di JazzAsso">
           {sezioni.map(s => <Link key={s.a} a={s.a} className="voce" aria-current={s === sez ? 'page' : undefined}><Icona d={s.i} />{s.nome}</Link>)}
         </nav>
         <div className="barra__piede">
-          {io.ruolo === 'admin' && <Link a="/impostazioni" className="voce" aria-current={sez === IMPOSTAZIONI ? 'page' : undefined}><Icona d={IMPOSTAZIONI.i} />Impostazioni</Link>}
+          <Link a="/impostazioni" className="voce" aria-current={sez === IMPOSTAZIONI ? 'page' : undefined}><Icona d={IMPOSTAZIONI.i} />Impostazioni</Link>
         </div>
       </div>
     </aside>);
@@ -121,7 +125,15 @@ function Barra({ io, sezioni, sez }) {
 
 function Guscio({ io }) {
   const { percorso } = usePercorso();
-  const { org, elenco } = useOrg();
+  const { org, elenco, scegli } = useOrg();
+  const cerca = useRef(null);
+  const apriCerca = () => cerca.current?.showModal();
+  useEffect(() => {
+    const tasti = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (cerca.current && !cerca.current.open) apriCerca(); } };
+    addEventListener('keydown', tasti); return () => removeEventListener('keydown', tasti);
+  }, []);
+  // Un documento trovato con Cerca si apre in una scheda nuova; la pagina torna dov'era.
+  useEffect(() => { const m = percorso.match(/^\/documento\/(\d+)$/); if (m && org) { open(`/api/org/${org.slug}/documenti/${m[1]}/file?vedi`, '_blank'); history.back(); } }, [percorso, org?.slug]);
   if (elenco.caricamento && !elenco.dati) return null;
   // Nessun ente ancora: l'amministratore lo crea, gli altri aspettano l'invito giusto.
   if (!org || percorso === '/ente/nuovo') return (
@@ -130,11 +142,11 @@ function Guscio({ io }) {
     </div></main>);
   if (percorso.startsWith('/stampa/')) return <Stampa />;
   const sezioni = org.moduli.map(m => SEZIONI[m]);
-  const sez = (io.ruolo === 'admin' && percorso.startsWith('/impostazioni') && IMPOSTAZIONI) || sezioni.find(s => percorso.startsWith(s.a)) || SEZIONI.scadenze;
+  const sez = (percorso.startsWith('/impostazioni') && IMPOSTAZIONI) || sezioni.find(s => percorso.startsWith(s.a)) || SEZIONI.scadenze;
   return (
     <div className="guscio">
       <a className="salta" href="#contenuto">Vai al contenuto</a>
-      <Barra io={io} sezioni={sezioni} sez={sez} />
+      <Barra io={io} sezioni={sezioni} sez={sez} apriCerca={apriCerca} />
       <div className="app">
         <header className="barra-alta">
           <nav className="percorso" aria-label="Percorso"><span>Jazz</span><span aria-hidden="true">/</span><Link a="/scadenze">Asso</Link><span aria-hidden="true">/</span><span aria-current="page">{sez.nome}</span></nav>
@@ -142,12 +154,15 @@ function Guscio({ io }) {
         {io.ruolo === 'lettore' && <p className="nastro" role="status">Hai accesso in sola lettura: puoi guardare tutto, ma non cambiare nulla.</p>}
         <main id="contenuto" className="contenuto"><div className="pagina"><sez.C key={org.slug} /></div></main>
       </div>
+      <Cerca dialogo={cerca} sezioni={[...sezioni, IMPOSTAZIONI]} />
     </div>);
 }
 
 export default function App() {
   const { percorso } = usePercorso();
   const io = useDati('/auth/io');
+  const pref = useDati(io.dati?.utente ? '/io/preferenze' : null, [io.dati?.utente?.id]);
+  useEffect(() => { if (pref.dati?.tema && pref.dati.tema !== localStorage.getItem('jazz-tema')) applicaTema(pref.dati.tema); }, [pref.dati?.tema]);
   useEffect(() => { if (io.dati?.utente && percorso === '/') vai('/scadenze', { sostituisci: true }); }, [io.dati, percorso]);
   if (!io.dati) return <main className="contenuto"><div className="pagina"><Stati stato={io} righe={3} vuoto={null}>{() => null}</Stati></div></main>;
   if (!io.dati.utente) return <Accesso primo={io.dati.primo} />;

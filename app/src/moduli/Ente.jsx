@@ -1,7 +1,8 @@
 // L'ente: tipo, esercizio, iscrizioni ai registri. Il tipo decide quali moduli e scadenze compaiono.
 import { api } from '../api.js';
 import { vai } from '../router.jsx';
-import { useOrg, Testata, Campo, useModulo, Errore, Invia, usePuoScrivere } from '../ui.jsx';
+import { useState } from 'react';
+import { useOrg, Testata, Campo, useModulo, Errore, Invia, usePuoScrivere, Logo, Allegati, caricaFile } from '../ui.jsx';
 
 const TIPI = [
   ['informale', 'Gruppo informale', 'Comitato o gruppo non registrato: rubrica, soci, quote, riunioni.'],
@@ -41,7 +42,29 @@ export default function Ente() {
     <>
       <Testata titolo={org.nome} sotto="I dati dell'ente. Cambiando il tipo cambiano i moduli nella barra a sinistra." />
       <ModuloEnte iniziali={org} bottone="Salva" invia={async v => { await api(`/org/${org.slug}`, { metodo: 'PUT', dati: v }); elenco.ricarica(); }} />
+      <section className="foglio modulo"><h2 className="sezione__titolo">Logo</h2><CaricaLogo /></section>
+      <section className="foglio modulo"><h2 className="sezione__titolo">Statuto e atto costitutivo</h2>
+        <p className="tabella__meta">Lo statuto in vigore. Chi lo cerca con Cerca lo trova anche dentro il testo.</p>
+        <Allegati ambito="statuto" titolo="Statuto" vuoto="Nessuno statuto caricato." />
+        <Allegati ambito="ente" titolo="Altri documenti dell'ente" vuoto="Nessun documento." /></section>
     </>);
+}
+
+// Il logo come in JazzGrant: PNG, JPG, WebP o SVG fino a 2 MB, con lo sfondo chiaro o scuro.
+function CaricaLogo() {
+  const { org, elenco } = useOrg();
+  const puo = usePuoScrivere();
+  const [errore, setErrore] = useState(''), [fondo, setFondo] = useState(org.logo_fondo || 'chiaro');
+  const carica = async f => { setErrore(''); try { await caricaFile(`/org/${org.slug}/logo?fondo=${fondo}`, f); elenco.ricarica(); } catch (e) { setErrore(e.message); } };
+  const togli = async () => { await api(`/org/${org.slug}/logo`, { metodo: 'DELETE' }); elenco.ricarica(); };
+  return (<>
+    {org.logo ? <Logo org={org} className="logo--grande" /> : <p className="tabella__meta">Nessun logo. Compare nella barra a sinistra e sulle stampe.</p>}
+    {puo && <div className="azioni">
+      <label className="campo campo--riga"><span className="campo__etichetta">Sfondo</span>
+        <select value={fondo} onChange={e => setFondo(e.target.value)}><option value="chiaro">Chiaro</option><option value="scuro">Scuro</option></select></label>
+      <label className="btn">{org.logo ? 'Cambia logo' : 'Carica il logo'}<input type="file" hidden accept=".png,.jpg,.jpeg,.webp,.svg" onChange={e => { e.target.files[0] && carica(e.target.files[0]); e.target.value = ''; }} /></label>
+      {org.logo && <button type="button" className="btn btn--testo" onClick={togli}>Togli</button>}</div>}
+    <Errore testo={errore} /></>);
 }
 
 export function NuovoEnte({ primo }) {
