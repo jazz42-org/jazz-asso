@@ -6,6 +6,7 @@ import './rotte/asso.js';
 import './rotte/base.js';
 import './rotte/file.js';
 import './rotte/connettori.js';
+import { sincronizzaTutto } from './rotte/posta.js';
 
 // --- Smistamento ---
 async function api(req, env) {
@@ -58,6 +59,8 @@ async function api(req, env) {
 }
 
 export default {
+  // Ogni 5 minuti: nuove email dagli account Gmail collegati (wrangler.jsonc, triggers).
+  async scheduled(evento, env, ctx) { ctx.waitUntil(sincronizzaTutto(env)); },
   async fetch(req, env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);

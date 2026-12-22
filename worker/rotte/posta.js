@@ -1,0 +1,252 @@
+// Inbox condivisa: Gmail (più account), Telegram, WhatsApp, note interne Jazz e messaggi delle altre app Jazz, in un solo posto.
+import { Errore, testo, scelta, id, rotta } from '../http.js';
+import { costruisciEmail, leggiGmail, leggiOutlook, rispondereDaSoli, b64url } from '../../logica/posta.js';
+import { leggiConnettore, tokenGoogle, tokenOutlook, chiediAi, salvaMessaggio } from './connettori.js';
+import { nomeCompleto } from './asso.js';
+
+export const CANALI = ['gmail', 'outlook', 'telegram', 'whatsapp', 'jazz', 'app'];
+const GRAPH_MS = 'https://graph.microsoft.com/v1.0/me';
+const b64 = byte => { let s = ''; for (let i = 0; i < byte.length; i += 0x8000) s += String.fromCharCode(...byte.subarray(i, i + 0x8000)); return btoa(s); };
+const GRAPH = 'https://graph.facebook.com/v23.0';
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const MAX_ALLEGATI = 20 * 1024 * 1024;
+
+async function documentiDa(env, db, orgId, ids = []) {
+  const out = [];
+  for (const did of ids.slice(0, 10)) {
+    const d = await db.prepare('SELECT nome, mime, chiave FROM documenti WHERE id = ? AND org_id = ?').bind(id(did), orgId).first();
+    if (!d) throw new Errore('Allegato non trovato.', 404);
+    const o = await env.FILE.get(d.chiave);
+    out.push({ nome: d.nome, mime: d.mime, byte: new Uint8Array(await o.arrayBuffer()) });
+  }
+  if (out.reduce((s, f) => s + f.byte.length, 0) > MAX_ALLEGATI) throw new Errore('Gli allegati superano i 20 MB insieme.');
+  return out;
+}
+
+// Manda un messaggio sul suo canale e lo salva nell'inbox. m: { canale, conto, a, oggetto, testo, filo, allegati: [id documenti], utente_id, rispondeA }
+export async function invia(env, db, org, m) {
+  const allegati = await documentiDa(env, db, org.id, m.allegati);
+  let esterno = null, filo = m.filo;
+  if (m.canale === 'gmail') {
+    const raw = costruisciEmail({ da: `${org.nome} <${m.conto}>`, a: m.a, oggetto: m.oggetto || `Messaggio da ${org.nome}`, testo: m.testo, rispondeA: m.rispondeA, allegati });
+    const r = await fetch(`${GMAIL}/messages/send`, { method: 'POST', headers: { authorization: 'Bearer ' + await tokenGoogle(env, db, org.id, m.conto), 'content-type': 'application/json' },
+      body: JSON.stringify({ raw: b64url(new TextEncoder().encode(raw)), ...(filo?.startsWith('gmail:') ? { threadId: filo.slice(6) } : {}) }) }).then(x => x.json());
+    if (!r.id) throw new Errore(`Gmail non ha mandato il messaggio: ${r.error?.message || 'riprova'}.`, 502);
+    esterno = r.id; filo = `gmail:${r.threadId}`;
+  } else if (m.canale === 'outlook') {
+    const h = { authorization: 'Bearer ' + await tokenOutlook(env, db, org.id, m.conto), 'content-type': 'application/json' };
+    const att = allegati.map(f => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: f.nome, contentType: f.mime, contentBytes: b64(f.byte) }));
+    // In un filo esistente si risponde all'ultimo messaggio arrivato, così Outlook tiene la conversazione insieme.
+    const ultimo = filo?.startsWith('outlook:') && await db.prepare("SELECT esterno_id FROM messaggi WHERE org_id = ? AND filo = ? AND verso = 'entra' AND esterno_id IS NOT NULL ORDER BY data DESC LIMIT 1").bind(org.id, filo).first();
+    const r = ultimo ? await fetch(`${GRAPH_MS}/messages/${ultimo.esterno_id}/reply`, { method: 'POST', headers: h, body: JSON.stringify({ comment: m.testo, message: { attachments: att } }) })
+      : await fetch(`${GRAPH_MS}/sendMail`, { method: 'POST', headers: h, body: JSON.stringify({ saveToSentItems: true, message: { subject: m.oggetto || `Messaggio da ${org.nome}`, body: { contentType: 'Text', content: m.testo },
+        toRecipients: String(m.a).split(',').map(x => ({ emailAddress: { address: x.trim() } })), attachments: att } }) });
+    if (!r.ok) throw new Errore(`Outlook non ha mandato il messaggio: ${(await r.json().catch(() => ({}))).error?.message || r.status}.`, 502);
+    filo ||= `outlook:nuovo-${crypto.randomUUID()}`; // il conversationId vero arriva con la prossima sincronizzazione
+  } else if (m.canale === 'telegram') {
+    const t = await leggiConnettore(env, db, org.id, 'telegram'), chat = (filo || '').replace(/^telegram:/, '') || m.a;
+    if (!t) throw new Errore('Telegram non è collegato.', 409);
+    const r = await fetch(`https://api.telegram.org/bot${t.token}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: m.testo }) }).then(x => x.json());
+    if (!r.ok) throw new Errore(`Telegram: ${r.description || 'messaggio non mandato'}.`, 502);
+    for (const f of allegati) {
+      const fd = new FormData(); fd.append('chat_id', chat); fd.append('document', new Blob([f.byte], { type: f.mime }), f.nome);
+      await fetch(`https://api.telegram.org/bot${t.token}/sendDocument`, { method: 'POST', body: fd });
+    }
+    esterno = `${chat}:${r.result.message_id}`; filo = `telegram:${chat}`;
+  } else if (m.canale === 'whatsapp') {
+    const w = await leggiConnettore(env, db, org.id, 'whatsapp'), a = (filo || '').replace(/^whatsapp:/, '') || String(m.a || '').replace(/\D/g, '');
+    if (!w) throw new Errore('WhatsApp non è collegato.', 409);
+    const manda = corpo => fetch(`${GRAPH}/${w.numero_id}/messages`, { method: 'POST', headers: { authorization: 'Bearer ' + w.token, 'content-type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', to: a, ...corpo }) }).then(x => x.json());
+    const r = await manda({ type: 'text', text: { body: m.testo } });
+    // WhatsApp accetta messaggi liberi solo entro 24 ore dall'ultimo messaggio della persona: dopo servono i modelli approvati da Meta.
+    if (!r.messages) throw new Errore(`WhatsApp: ${r.error?.error_data?.details || r.error?.message || 'messaggio non mandato'}.`, 502);
+    for (const f of allegati) {
+      const fd = new FormData(); fd.append('messaging_product', 'whatsapp'); fd.append('type', f.mime); fd.append('file', new Blob([f.byte], { type: f.mime }), f.nome);
+      const up = await fetch(`${GRAPH}/${w.numero_id}/media`, { method: 'POST', headers: { authorization: 'Bearer ' + w.token }, body: fd }).then(x => x.json());
+      if (up.id) await manda({ type: 'document', document: { id: up.id, filename: f.nome } });
+    }
+    esterno = r.messages[0].id; filo = `whatsapp:${a}`;
+  } else if (m.canale !== 'jazz') throw new Errore('Da qui non si scrive su questo canale.');
+  // Le note interne (canale jazz) restano nel filo: le vede solo la squadra.
+  return salvaMessaggio(db, org.id, { canale: m.canale, conto: m.conto || '', filo: filo || `jazz:${crypto.randomUUID()}`, esterno_id: esterno, verso: 'esce', a: m.a, oggetto: m.oggetto, testo: m.testo,
+    stato: 'inviato', utente_id: m.utente_id, allegati: (m.allegati || []).map(Number) });
+}
+
+// Dopo un messaggio che entra: risposta automatica se c'è, e se è il primo del filo.
+export async function dopoArrivo(env, db, org, mid, { automatico = false } = {}) {
+  if (!mid) return;
+  const m = await db.prepare('SELECT * FROM messaggi WHERE id = ?').bind(mid).first();
+  const { n } = await db.prepare('SELECT count(*) AS n FROM messaggi WHERE org_id = ? AND filo = ?').bind(org.id, m.filo).first();
+  const nostri = (await db.prepare("SELECT pubblico FROM connettori WHERE org_id = ? AND (tipo LIKE 'google:%' OR tipo LIKE 'outlook:%')").bind(org.id).all()).results.map(r => JSON.parse(r.pubblico).email);
+  if (!rispondereDaSoli({ primoDelFilo: n === 1, automatico, da: m.da, nostri })) return;
+  const auto = (await db.prepare('SELECT testo, canali FROM risposte_tipo WHERE org_id = ? AND automatica = 1').bind(org.id).all()).results.find(r => JSON.parse(r.canali).includes(m.canale));
+  if (!auto) return;
+  await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: m.oggetto && `Re: ${m.oggetto.replace(/^re:\s*/i, '')}`, testo: auto.testo, filo: m.filo }).catch(e => console.error('[risposta automatica]', e.message));
+}
+
+// Gmail: gli ultimi messaggi in arrivo, senza doppioni. Gira ogni 5 minuti (Cron) e quando qualcuno preme «Aggiorna».
+export async function sincronizzaGmail(env, db, org, conto) {
+  const h = { authorization: 'Bearer ' + await tokenGoogle(env, db, org.id, conto) };
+  const lista = await fetch(`${GMAIL}/messages?maxResults=25&q=${encodeURIComponent('in:inbox newer_than:7d')}`, { headers: h }).then(r => r.json());
+  let nuovi = 0;
+  for (const { id: gid } of lista.messages || []) {
+    if (await db.prepare("SELECT 1 FROM messaggi WHERE org_id = ? AND canale = 'gmail' AND esterno_id = ?").bind(org.id, gid).first()) continue;
+    const g = leggiGmail(await fetch(`${GMAIL}/messages/${gid}?format=full`, { headers: h }).then(r => r.json()));
+    const mid = await salvaMessaggio(db, org.id, { canale: 'gmail', conto, ...g, email: g.da, allegati: g.allegati.map(a => ({ ...a, conto })) });
+    if (mid) { nuovi++; await dopoArrivo(env, db, org, mid, { automatico: g.automatico }); }
+  }
+  return nuovi;
+}
+// Outlook: gli ultimi messaggi della posta in arrivo, corpo in testo semplice.
+export async function sincronizzaOutlook(env, db, org, conto) {
+  const h = { authorization: 'Bearer ' + await tokenOutlook(env, db, org.id, conto), prefer: 'outlook.body-content-type="text"' };
+  const q = '$top=25&$orderby=receivedDateTime desc&$select=id,conversationId,subject,from,toRecipients,receivedDateTime,body,bodyPreview,internetMessageId,internetMessageHeaders,hasAttachments';
+  const lista = await fetch(`${GRAPH_MS}/mailFolders/inbox/messages?${q}`, { headers: h }).then(r => r.json());
+  let nuovi = 0;
+  for (const x of lista.value || []) {
+    if (await db.prepare("SELECT 1 FROM messaggi WHERE org_id = ? AND canale = 'outlook' AND esterno_id = ?").bind(org.id, x.id).first()) continue;
+    const o = leggiOutlook(x);
+    if (x.hasAttachments) o.allegati = ((await fetch(`${GRAPH_MS}/messages/${x.id}/attachments?$select=id,name,contentType,size`, { headers: h }).then(r => r.json())).value || [])
+      .map(a => ({ nome: a.name, mime: a.contentType, id: a.id, byte: a.size, conto }));
+    const mid = await salvaMessaggio(db, org.id, { canale: 'outlook', conto, ...o, email: o.da });
+    if (mid) { nuovi++; await dopoArrivo(env, db, org, mid, { automatico: o.automatico }); }
+  }
+  return nuovi;
+}
+export async function sincronizzaTutto(env) {
+  const { results: ms } = await env.DB.prepare("SELECT c.tipo, o.* FROM connettori c JOIN organizzazioni o ON o.id = c.org_id WHERE c.tipo LIKE 'outlook:%'").all();
+  for (const r of ms) await sincronizzaOutlook(env, env.DB, r, r.tipo.slice(8)).catch(e => console.error('[outlook]', r.slug, e.message));
+  const { results } = await env.DB.prepare("SELECT c.tipo, o.* FROM connettori c JOIN organizzazioni o ON o.id = c.org_id WHERE c.tipo LIKE 'google:%'").all();
+  for (const r of results) await sincronizzaGmail(env, env.DB, r, r.tipo.slice(7)).catch(e => console.error('[gmail]', r.slug, e.message));
+}
+
+// --- Rotte ---
+// I fili: l'ultimo messaggio di ognuno, quanti da leggere, da quale canale e account.
+rotta('GET', '/api/org/:slug/posta', 'org', async ({ db, org, url }) => {
+  const canale = url.searchParams.get('canale'), conto = url.searchParams.get('conto'), q = url.searchParams.get('q'), archivio = url.searchParams.get('archivio') === '1';
+  // Canale e account del filo li dà il primo messaggio che non è una nota interna: una nota in fondo non cambia la fonte.
+  const { results } = await db.prepare(`SELECT m.*, f.n, f.da_leggere, f.fonte, f.conto_filo, ${nomeCompleto} AS persona FROM messaggi m
+    JOIN (SELECT filo, max(id) AS ultimo, count(*) AS n, sum(letto = 0 AND verso = 'entra') AS da_leggere, max(stato = 'archiviato') AS archiviato,
+      coalesce(min(CASE WHEN canale != 'jazz' THEN canale END), 'jazz') AS fonte, coalesce(max(CASE WHEN canale != 'jazz' THEN conto END), '') AS conto_filo, max(persona_id) AS pid
+      FROM messaggi WHERE org_id = ?1 GROUP BY filo) f ON f.ultimo = m.id
+    LEFT JOIN persone p ON p.id = f.pid
+    WHERE (?2 IS NULL OR f.fonte = ?2) AND (?3 IS NULL OR f.conto_filo = ?3) AND f.archiviato = ?4
+      AND (?5 IS NULL OR m.filo IN (SELECT filo FROM messaggi WHERE org_id = ?1 AND lower(coalesce(da_nome, '') || ' ' || coalesce(da, '') || ' ' || coalesce(oggetto, '') || ' ' || testo) LIKE '%' || lower(?5) || '%'))
+    ORDER BY m.data DESC LIMIT 200`).bind(org.id, canale || null, conto || null, archivio ? 1 : 0, q || null).all();
+  const conti = (await db.prepare("SELECT canale, conto, count(*) AS n FROM messaggi WHERE org_id = ? AND canale != 'jazz' GROUP BY canale, conto").bind(org.id).all()).results;
+  return { fili: results.map(m => ({ ...m, allegati: JSON.parse(m.allegati) })), conti };
+});
+rotta('GET', '/api/org/:slug/posta/filo/:f', 'org', async ({ db, org, p }) => {
+  const filo = decodeURIComponent(p.f);
+  const { results } = await db.prepare(`SELECT m.*, u.nome AS autore FROM messaggi m LEFT JOIN utenti u ON u.id = m.utente_id WHERE m.org_id = ? AND m.filo = ? ORDER BY m.data, m.id`).bind(org.id, filo).all();
+  if (!results.length) throw new Errore('Conversazione non trovata.', 404);
+  await db.prepare("UPDATE messaggi SET letto = 1 WHERE org_id = ? AND filo = ? AND letto = 0").bind(org.id, filo).run();
+  const persona = results.find(m => m.persona_id)?.persona_id;
+  return { messaggi: results.map(m => ({ ...m, allegati: JSON.parse(m.allegati) })), persona: persona ? await db.prepare(`SELECT p.id, ${nomeCompleto} AS nome, p.email, p.telefono FROM persone p WHERE p.id = ?`).bind(persona).first() : null };
+});
+rotta('POST', '/api/org/:slug/posta/filo/:f/archivia', 'scrive', async ({ db, org, p, corpo }) => {
+  await db.prepare(`UPDATE messaggi SET stato = CASE WHEN ?3 THEN 'archiviato' WHEN verso = 'entra' THEN 'ricevuto' ELSE 'inviato' END WHERE org_id = ?1 AND filo = ?2 AND stato IN ('ricevuto', 'inviato', 'archiviato')`)
+    .bind(org.id, decodeURIComponent(p.f), corpo.no ? 0 : 1).run();
+  return { ok: true };
+});
+rotta('POST', '/api/org/:slug/posta/invia', 'scrive', async ({ env, db, org, corpo, utente }) => {
+  const canale = scelta(corpo.canale, ['gmail', 'outlook', 'telegram', 'whatsapp', 'jazz'], 'Canale');
+  const m = { canale, conto: testo(corpo.conto, 'account', { max: 200 }), a: testo(corpo.a, 'destinatario', { max: 500 }), oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }),
+    testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 50_000 }), filo: testo(corpo.filo, 'conversazione', { max: 200 }), allegati: Array.isArray(corpo.allegati) ? corpo.allegati : [],
+    utente_id: utente.id, rispondeA: testo(corpo.rispondeA, 'messaggio', { max: 500 }) };
+  const email = canale === 'gmail' || canale === 'outlook';
+  if (email && (!m.conto || (!m.a && !m.filo))) throw new Errore("Scegli l'account e scrivi a chi mandarla.");
+  if (email && m.a && !m.a.split(',').every(x => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x.trim()))) throw new Errore('Indirizzo email non valido.');
+  return { id: await invia(env, db, org, m) };
+});
+rotta('POST', '/api/org/:slug/posta/aggiorna', 'org', async ({ env, db, org }) => {
+  let nuovi = 0;
+  for (const r of (await db.prepare("SELECT tipo FROM connettori WHERE org_id = ? AND (tipo LIKE 'google:%' OR tipo LIKE 'outlook:%')").bind(org.id).all()).results)
+    nuovi += r.tipo.startsWith('google:') ? await sincronizzaGmail(env, db, org, r.tipo.slice(7)) : await sincronizzaOutlook(env, db, org, r.tipo.slice(8));
+  return { nuovi };
+});
+// Allegato di un'email arrivata: si prende da Gmail solo quando serve.
+rotta('GET', '/api/org/:slug/posta/:mid/allegato/:i', 'org', async ({ env, db, org, p }) => {
+  const m = await db.prepare("SELECT canale, esterno_id, allegati FROM messaggi WHERE id = ? AND org_id = ? AND canale IN ('gmail', 'outlook')").bind(id(p.mid), org.id).first();
+  const a = m && JSON.parse(m.allegati)[Number(p.i)];
+  if (!a?.id) throw new Errore('Allegato non trovato.', 404);
+  const d = m.canale === 'gmail'
+    ? (await fetch(`${GMAIL}/messages/${m.esterno_id}/attachments/${a.id}`, { headers: { authorization: 'Bearer ' + await tokenGoogle(env, db, org.id, a.conto) } }).then(r => r.json())).data?.replace(/-/g, '+').replace(/_/g, '/')
+    : (await fetch(`${GRAPH_MS}/messages/${m.esterno_id}/attachments/${a.id}`, { headers: { authorization: 'Bearer ' + await tokenOutlook(env, db, org.id, a.conto) } }).then(r => r.json())).contentBytes;
+  if (!d) throw new Errore('Il servizio di posta non ha dato il file.', 502);
+  return new Response(Uint8Array.from(atob(d), c => c.charCodeAt(0)), { headers: { 'content-type': 'application/octet-stream',
+    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(a.nome)}`, 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox' } });
+});
+
+// --- AI: traduzione accanto e bozza nella lingua di chi scrive, con gli allegati giusti ---
+const jsonDa = t => { try { return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { throw new Errore("L'AI ha risposto in un formato non valido: riprova.", 502); } };
+rotta('POST', '/api/org/:slug/posta/:mid/traduci', 'org', async ({ env, db, org, p }) => {
+  const m = await db.prepare('SELECT * FROM messaggi WHERE id = ? AND org_id = ?').bind(id(p.mid), org.id).first();
+  if (!m) throw new Errore('Messaggio non trovato.', 404);
+  if (m.lingua) return { lingua: m.lingua, traduzione: m.traduzione };
+  const r = jsonDa((await chiediAi(env, db, org, { sistema: 'Riconosci la lingua del messaggio e traducilo in italiano. Rispondi solo con JSON: {"lingua": "codice ISO 639-1", "nome_lingua": "nome in italiano", "traduzione": "testo in italiano, vuoto se è già italiano"}.', testo: `${m.oggetto ? 'Oggetto: ' + m.oggetto + '\n\n' : ''}${m.testo.slice(0, 20000)}` })).testo);
+  const lingua = String(r.lingua || '').slice(0, 5).toLowerCase(), traduzione = lingua === 'it' ? null : String(r.traduzione || '').slice(0, 50_000);
+  await db.prepare('UPDATE messaggi SET lingua = ?, traduzione = ? WHERE id = ?').bind(lingua, traduzione, m.id).run();
+  return { lingua, nome_lingua: r.nome_lingua, traduzione };
+});
+rotta('POST', '/api/org/:slug/posta/:mid/bozza', 'scrive', async ({ env, db, org, p, corpo }) => {
+  const m = await db.prepare('SELECT * FROM messaggi WHERE id = ? AND org_id = ?').bind(id(p.mid), org.id).first();
+  if (!m) throw new Errore('Messaggio non trovato.', 404);
+  const filo = (await db.prepare('SELECT verso, da_nome, testo FROM messaggi WHERE org_id = ? AND filo = ? AND canale != ? ORDER BY data DESC LIMIT 6').bind(org.id, m.filo, 'jazz').all()).results.reverse();
+  const docs = (await db.prepare("SELECT id, nome, ambito FROM documenti WHERE org_id = ? AND ambito IN ('ente', 'statuto', 'quote', 'verbale') ORDER BY creato DESC LIMIT 40").bind(org.id).all()).results;
+  const statuto = (await db.prepare("SELECT testo FROM documenti WHERE org_id = ? AND ambito = 'statuto' AND testo IS NOT NULL ORDER BY creato DESC LIMIT 1").bind(org.id).first())?.testo;
+  const tipo = (await db.prepare('SELECT nome, testo FROM risposte_tipo WHERE org_id = ? LIMIT 20').bind(org.id).all()).results;
+  const sistema = `Sei la segreteria di ${org.nome}, un'associazione italiana. Scrivi la risposta all'ultimo messaggio ricevuto, nella STESSA LINGUA di chi scrive (francese, spagnolo, arabo, inglese o altra).
+Tono cordiale e breve. Usa solo fatti presenti nei dati qui sotto: se manca un'informazione scrivi [da completare] e non inventarla. Se un documento dell'elenco serve a chi scrive, mettine l'id tra gli allegati.
+Rispondi solo con JSON: {"lingua": "codice ISO 639-1", "testo": "la risposta", "testo_it": "la stessa risposta in italiano, vuoto se è già italiano", "allegati": [id dei documenti]}.`;
+  const dati = [`Conversazione (dal più vecchio):\n${filo.map(x => `${x.verso === 'entra' ? (x.da_nome || 'Lui/lei') : org.nome}: ${x.testo.slice(0, 4000)}`).join('\n---\n')}`,
+    docs.length ? `Documenti che si possono allegare:\n${docs.map(d => `${d.id}: ${d.nome} (${d.ambito})`).join('\n')}` : '',
+    tipo.length ? `Risposte tipo dell'associazione:\n${tipo.map(t => `${t.nome}: ${t.testo}`).join('\n')}` : '',
+    statuto ? `Estratto dello statuto:\n${statuto.slice(0, 6000)}` : '', corpo.istruzioni ? `Indicazioni di chi risponde: ${String(corpo.istruzioni).slice(0, 2000)}` : ''].filter(Boolean).join('\n\n');
+  const r = await chiediAi(env, db, org, { sistema, testo: dati }), j = jsonDa(r.testo);
+  const validi = new Set(docs.map(d => d.id));
+  return { lingua: j.lingua, testo: String(j.testo || ''), testo_it: j.testo_it || null, allegati: (j.allegati || []).map(Number).filter(x => validi.has(x)), modello: r.modello };
+});
+
+// --- Risposte tipo, anche automatiche ---
+const risposte = async (db, orgId) => (await db.prepare('SELECT * FROM risposte_tipo WHERE org_id = ? ORDER BY nome').bind(orgId).all()).results.map(r => ({ ...r, canali: JSON.parse(r.canali) }));
+const campiRisposta = c => ({ nome: testo(c.nome, 'nome', { obbligatorio: true, max: 100 }), testo: testo(c.testo, 'testo', { obbligatorio: true, max: 5000 }), automatica: c.automatica ? 1 : 0,
+  canali: JSON.stringify((Array.isArray(c.canali) ? c.canali : []).map(x => scelta(x, ['gmail', 'telegram', 'whatsapp'], 'Canale'))) });
+rotta('GET', '/api/org/:slug/risposte', 'org', ({ db, org }) => risposte(db, org.id));
+rotta('POST', '/api/org/:slug/risposte', 'scrive', async ({ db, org, corpo }) => {
+  const r = campiRisposta(corpo);
+  await db.prepare('INSERT INTO risposte_tipo (org_id, nome, testo, automatica, canali) VALUES (?, ?, ?, ?, ?)').bind(org.id, r.nome, r.testo, r.automatica, r.canali).run();
+  return risposte(db, org.id);
+});
+rotta('PUT', '/api/org/:slug/risposte/:rid', 'scrive', async ({ db, org, corpo, p }) => {
+  const r = campiRisposta(corpo);
+  await db.prepare('UPDATE risposte_tipo SET nome = ?, testo = ?, automatica = ?, canali = ? WHERE id = ? AND org_id = ?').bind(r.nome, r.testo, r.automatica, r.canali, id(p.rid), org.id).run();
+  return risposte(db, org.id);
+});
+rotta('DELETE', '/api/org/:slug/risposte/:rid', 'scrive', async ({ db, org, p }) => { await db.prepare('DELETE FROM risposte_tipo WHERE id = ? AND org_id = ?').bind(id(p.rid), org.id).run(); return risposte(db, org.id); });
+
+// --- Comunicazioni a soci, volontari, tesserati: una email per persona (nessuno vede gli indirizzi degli altri), solo a chi ha dato il consenso. ---
+rotta('POST', '/api/org/:slug/posta/comunicazione', 'scrive', async ({ env, db, org, corpo, utente }) => {
+  const conto = testo(corpo.conto, 'account', { obbligatorio: true }), oggetto = testo(corpo.oggetto, 'oggetto', { obbligatorio: true, max: 300 }), t = testo(corpo.testo, 'testo', { obbligatorio: true, max: 20_000 });
+  const ruolo = testo(corpo.ruolo, 'a chi', { obbligatorio: true, max: 60 });
+  const { results } = await db.prepare(`SELECT p.id, p.nome, p.email FROM persone p WHERE p.org_id = ?1 AND p.email IS NOT NULL
+    AND EXISTS (SELECT 1 FROM consensi c WHERE c.persona_id = p.id AND c.tipo = 'comunicazioni' AND c.dato = 1)
+    AND (?2 = 'tutti' OR (?2 = 'socio' AND EXISTS (SELECT 1 FROM libro_soci l WHERE l.persona_id = p.id AND l.recesso IS NULL)) OR EXISTS (SELECT 1 FROM ruoli r WHERE r.persona_id = p.id AND r.ruolo = ?2))`).bind(org.id, ruolo).all();
+  if (corpo.prova) return { destinatari: results.length };
+  // shortcut: al massimo 100 per volta (Gmail e Outlook hanno limiti giornalieri per account); per liste grandi serve JazzSocial con un servizio di newsletter.
+  if (results.length > 100) throw new Errore(`Sono ${results.length} persone: al massimo 100 per volta.`);
+  let inviati = 0; const errori = [];
+  for (const p of results) {
+    try { await invia(env, db, org, { canale: corpo.canale === 'outlook' ? 'outlook' : 'gmail', conto, a: p.email, oggetto, testo: t.replaceAll('{nome}', p.nome || ''), utente_id: utente.id, allegati: corpo.allegati }); inviati++; }
+    catch (e) { errori.push(`${p.email}: ${e.message}`); }
+  }
+  return { inviati, errori };
+});
+
+// --- Messaggi dalle altre app Jazz (chiave in Impostazioni, Rubrica per le app) ---
+rotta('POST', '/api/v1/messaggi', 'app', async ({ db, org, corpo }) => {
+  const app = testo(corpo.app, 'app', { obbligatorio: true, max: 60 });
+  const mid = await salvaMessaggio(db, org.id, { canale: 'app', conto: app, filo: `app:${app}:${testo(corpo.filo, 'filo', { max: 100 }) || crypto.randomUUID()}`, da_nome: app,
+    oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }), testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 20_000 }), email: testo(corpo.email, 'email', { max: 200 }) });
+  return { id: mid };
+});

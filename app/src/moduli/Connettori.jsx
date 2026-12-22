@@ -69,11 +69,16 @@ export default function Connettori() {
   const c = useDati(`/org/${org.slug}/connettori`);
   const [errore, setErrore] = useState(''), [esito, setEsito] = useState('');
   const di = t => (c.dati || []).find(x => x.tipo === t);
-  const google = (c.dati || []).filter(x => x.tipo.startsWith('google:'));
+  const google = (c.dati || []).filter(x => x.tipo.startsWith('google:')), outlook = (c.dati || []).filter(x => x.tipo.startsWith('outlook:'));
   const togli = async t => { if (!confirm('Scollegare? Le chiavi vengono cancellate.')) return; await api(`/org/${org.slug}/connettori/${encodeURIComponent(t)}`, { metodo: 'DELETE' }); c.ricarica(); };
   const collegaGoogle = async () => { setErrore(''); try { location.href = (await api(`/org/${org.slug}/google/collega`, { metodo: 'POST' })).url; } catch (x) { setErrore(x.message); } };
+  const collegaOutlook = async () => { setErrore(''); try { location.href = (await api(`/org/${org.slug}/microsoft/collega`, { metodo: 'POST' })).url; } catch (x) { setErrore(x.message); } };
   const calendario = async conto => { setErrore(''); setEsito('Mando le scadenze…'); try { setEsito(`${(await api(`/org/${org.slug}/google/calendario`, { metodo: 'POST', dati: { conto } })).fatte} scadenze nel calendario di ${conto}.`); } catch (x) { setEsito(''); setErrore(x.message); } };
-  useEffect(() => { const g = parametri.get('google'); if (g) setEsito({ ok: 'Account Google collegato.', annullato: 'Collegamento a Google annullato.', errore: 'Google non ha dato il permesso: riprova.' }[g] || ''); }, []);
+  useEffect(() => {
+    const g = parametri.get('google'), o = parametri.get('outlook');
+    if (g) setEsito({ ok: 'Account Google collegato.', annullato: 'Collegamento a Google annullato.', errore: 'Google non ha dato il permesso: riprova.' }[g] || '');
+    if (o) setEsito({ ok: 'Account Outlook collegato.', annullato: 'Collegamento a Outlook annullato.', errore: 'Microsoft non ha dato il permesso: riprova.' }[o] || '');
+  }, []);
   const tg = di('telegram'), wa = di('whatsapp');
   return (
     <section className="foglio modulo">
@@ -98,6 +103,12 @@ export default function Connettori() {
       </ul>
       {admin && <div className="modulo__azioni"><button type="button" className="btn" onClick={collegaGoogle}><Logo di="google" />{google.length ? 'Collega un altro account Google' : 'Collega un account Google'}</button></div>}
       <p className="tabella__meta">Più account insieme: per esempio segreteria@ e presidente@. In alternativa al Calendar c'è il link .ics in Scadenze.</p>
+      <h3>Outlook</h3>
+      <ul className="connettori">
+        {outlook.map(o => <Voce key={o.tipo} logo="outlook" titolo={o.email} admin={admin} collegato dettaglio="email in arrivo e in uscita nell'inbox" togli={() => togli(o.tipo)} />)}
+      </ul>
+      {admin && <div className="modulo__azioni"><button type="button" className="btn" onClick={collegaOutlook}><Logo di="outlook" />{outlook.length ? 'Collega un altro account Outlook' : 'Collega un account Outlook'}</button></div>}
+      <p className="tabella__meta">Microsoft 365 o Outlook.com, anche più account insieme e insieme a Gmail.</p>
       <h3>Messaggi</h3>
       <ul className="connettori">
         <Voce logo="telegram" titolo="Telegram" admin={admin} collegato={!!tg} dettaglio={tg ? `${tg.bot}${tg.webhook ? '' : ', riceve i messaggi solo quando JazzAsso è online'}` : 'un bot creato con @BotFather'} togli={() => togli('telegram')}>

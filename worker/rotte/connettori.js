@@ -6,6 +6,7 @@ import { cifra, decifra } from '../segreti.js';
 import { FORNITORI, MODELLI, dividi, disponibili, provaChiave, chiedi } from '../ai.js';
 import { salvaDocumento, AMBITI } from './file.js';
 import { scadenzeDi } from './asso.js';
+import { dopoArrivo } from './posta.js';
 
 const AI = Object.keys(FORNITORI).map(f => 'ai_' + f);
 const contesto = (orgId, tipo) => `org:${orgId}:${tipo}`;
@@ -116,8 +117,9 @@ rotta('POST', '/api/webhook/telegram/:oid', 'pubblico', async ({ env, db, req, p
   const orgId = id(p.oid), t = await leggiConnettore(env, db, orgId, 'telegram').catch(() => null);
   if (!t || req.headers.get('x-telegram-bot-api-secret-token') !== t.segreto) throw new Errore('Non autorizzato.', 401);
   const m = corpo.message;
-  if (m?.chat && (m.text || m.caption)) await salvaMessaggio(db, orgId, { canale: 'telegram', conto: t.pubblico.bot, filo: `telegram:${m.chat.id}`, esterno_id: `${m.chat.id}:${m.message_id}`,
-    da: String(m.chat.id), da_nome: [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || m.chat.title, testo: m.text || m.caption, data: new Date(m.date * 1000).toISOString().replace('T', ' ').slice(0, 19) });
+  const org = await db.prepare('SELECT * FROM organizzazioni WHERE id = ?').bind(orgId).first();
+  if (m?.chat && (m.text || m.caption)) await dopoArrivo(env, db, org, await salvaMessaggio(db, orgId, { canale: 'telegram', conto: t.pubblico.bot, filo: `telegram:${m.chat.id}`, esterno_id: `${m.chat.id}:${m.message_id}`,
+    da: String(m.chat.id), da_nome: [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || m.chat.title, testo: m.text || m.caption, data: new Date(m.date * 1000).toISOString().replace('T', ' ').slice(0, 19) }));
   return { ok: true };
 }, { grezzo: true });
 
@@ -132,12 +134,13 @@ rotta('POST', '/api/webhook/whatsapp/:oid', 'pubblico', async ({ env, db, req, p
   const orgId = id(p.oid), w = await leggiConnettore(env, db, orgId, 'whatsapp').catch(() => null);
   const firma = (req.headers.get('x-hub-signature-256') || '').replace(/^sha256=/, '');
   if (!w || !firma || firma !== await hmac(w.app_segreto, grezzo)) throw new Errore('Firma non valida.', 401);
+  const org = await db.prepare('SELECT * FROM organizzazioni WHERE id = ?').bind(orgId).first();
   for (const e of corpo.entry || []) for (const c of e.changes || []) {
     const v = c.value || {}, nomi = Object.fromEntries((v.contacts || []).map(x => [x.wa_id, x.profile?.name]));
     for (const m of v.messages || []) {
       const t = m.text?.body || m.image?.caption || m.document?.caption || (m.type !== 'text' ? `[${m.type}]` : '');
-      await salvaMessaggio(db, orgId, { canale: 'whatsapp', conto: w.pubblico.numero, filo: `whatsapp:${m.from}`, esterno_id: m.id, da: m.from, da_nome: nomi[m.from], telefono: m.from, testo: t,
-        data: new Date(Number(m.timestamp) * 1000).toISOString().replace('T', ' ').slice(0, 19) });
+      await dopoArrivo(env, db, org, await salvaMessaggio(db, orgId, { canale: 'whatsapp', conto: w.pubblico.numero, filo: `whatsapp:${m.from}`, esterno_id: m.id, da: m.from, da_nome: nomi[m.from], telefono: m.from, testo: t,
+        data: new Date(Number(m.timestamp) * 1000).toISOString().replace('T', ' ').slice(0, 19) }));
     }
   }
   return { ok: true };
@@ -207,3 +210,35 @@ rotta('POST', '/api/org/:slug/google/calendario', 'scrive', async ({ env, db, or
   }
   return { fatte };
 });
+
+// --- Microsoft: Outlook (Microsoft 365 e Outlook.com) con OAuth. Servono MS_ID e MS_SEGRETO dell'app registrata in Microsoft Entra. ---
+const MS = 'https://login.microsoftonline.com/common/oauth2/v2.0';
+const SCOPE_MS = 'offline_access openid email User.Read Mail.ReadWrite Mail.Send';
+const ritornoMs = url => `${url.origin}/api/microsoft/ritorno`;
+rotta('POST', '/api/org/:slug/microsoft/collega', 'admin', async ({ env, db, org, utente, url }) => {
+  if (!env.MS_ID || !env.MS_SEGRETO) throw new Errore('Outlook non è configurato su questo server: servono MS_ID e MS_SEGRETO (vedi README).', 503);
+  const stato = auth.token();
+  await db.prepare("INSERT INTO stati_oauth (hash, org_id, utente_id, scade) VALUES (?, ?, ?, datetime('now', '+10 minutes'))").bind(await auth.sha(stato), org.id, utente.id).run();
+  const q = new URLSearchParams({ client_id: env.MS_ID, response_type: 'code', redirect_uri: ritornoMs(url), response_mode: 'query', scope: SCOPE_MS, state: stato, prompt: 'select_account' });
+  return { url: `${MS}/authorize?${q}` };
+});
+rotta('GET', '/api/microsoft/ritorno', 'utente', async ({ env, db, url, utente }) => {
+  const torna = esito => new Response(null, { status: 302, headers: { location: `/impostazioni?outlook=${esito}` } });
+  const s = await db.prepare("DELETE FROM stati_oauth WHERE hash = ? AND utente_id = ? AND scade > datetime('now') RETURNING org_id").bind(await auth.sha(url.searchParams.get('state') || ''), utente.id).first();
+  if (!s || !url.searchParams.get('code')) return torna('annullato');
+  const t = await fetch(`${MS}/token`, { method: 'POST', body: new URLSearchParams({ client_id: env.MS_ID, client_secret: env.MS_SEGRETO, code: url.searchParams.get('code'), redirect_uri: ritornoMs(url), grant_type: 'authorization_code', scope: SCOPE_MS }) }).then(r => r.json());
+  if (!t.refresh_token) return torna('errore');
+  const io = await fetch('https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName', { headers: { authorization: 'Bearer ' + t.access_token } }).then(r => r.json());
+  const email = String(io.mail || io.userPrincipalName || '').toLowerCase();
+  await salvaConnettore(env, db, s.org_id, `outlook:${email}`, { refresh: t.refresh_token }, { nome: 'Outlook', email });
+  return torna('ok');
+});
+// Microsoft cambia il refresh token a ogni uso: si salva quello nuovo.
+export async function tokenOutlook(env, db, orgId, email) {
+  const tipo = `outlook:${email}`, o = await leggiConnettore(env, db, orgId, tipo);
+  if (!o) throw new Errore('Account Outlook non collegato.', 404);
+  const t = await fetch(`${MS}/token`, { method: 'POST', body: new URLSearchParams({ client_id: env.MS_ID, client_secret: env.MS_SEGRETO, refresh_token: o.refresh, grant_type: 'refresh_token', scope: SCOPE_MS }) }).then(r => r.json());
+  if (!t.access_token) throw new Errore(`Microsoft ha revocato l'accesso di ${email}: ricollegalo in Impostazioni.`, 409);
+  if (t.refresh_token && t.refresh_token !== o.refresh) await salvaConnettore(env, db, orgId, tipo, { refresh: t.refresh_token }, o.pubblico);
+  return t.access_token;
+}

@@ -16,5 +16,7 @@
   "d1_databases": [
     // database_id: lo dà "wrangler d1 create jazzasso" quando si pubblica; in locale basta questo segnaposto.
     { "binding": "DB", "database_name": "jazzasso", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
-  ]
+  ],
+  // Posta: Gmail si controlla ogni 5 minuti (i Cron sono inclusi nel piano gratuito).
+  "triggers": { "crons": ["*/5 * * * *"] }
 }

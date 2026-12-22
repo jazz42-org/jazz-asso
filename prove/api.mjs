@@ -209,6 +209,7 @@ await chiama('POST', '/webhook/telegram/1', {}, { atteso: 401, senzaCookie: true
 await chiama('GET', '/webhook/whatsapp/1?hub.mode=subscribe&hub.verify_token=x&hub.challenge=1', undefined, { atteso: 403, senzaCookie: true });
 const CARTELLA = process.argv[3];
 if (CARTELLA) {
+  await chiama('PUT', `${O}/persone/${carla.id}`, { ...c2, ruoli: ['tesserato'], telefono: '333 000 0000' });
   // Connettori finti scritti nel database di prova, cifrati con lo stesso SEGRETO del server (.dev.vars).
   const { readFileSync } = await import('node:fs'), { execFileSync } = await import('node:child_process'), { cifra } = await import('../worker/segreti.js');
   const env = { SEGRETO: readFileSync('.dev.vars', 'utf8').match(/SEGRETO=(\S+)/)[1] };
@@ -229,6 +230,38 @@ if (CARTELLA) {
   assert.equal((await webhook('/webhook/whatsapp/1', msgWa, { 'x-hub-signature-256': 'sha256=' + createHmac('sha256', 'app-finta').update(msgWa).digest('hex') })).status, 200);
   const conn = await chiama('GET', `${O}/connettori`);
   assert.deepEqual(conn.map(c => c.tipo), ['telegram', 'whatsapp']); assert.ok(!JSON.stringify(conn).includes('app-finta'), 'i segreti non escono');
+}
+if (CARTELLA) {
+  // Inbox condivisa
+  const { fili, conti } = await chiama('GET', `${O}/posta`);
+  assert.deepEqual(fili.map(x => x.canale).sort(), ['telegram', 'whatsapp']);
+  assert.ok(fili.every(x => x.da_leggere === 1));
+  assert.equal(fili.find(x => x.canale === 'whatsapp').persona, 'Carla Finta', 'il numero di WhatsApp riconosce la persona in rubrica');
+  assert.equal(conti.length, 2);
+  const tg = fili.find(x => x.canale === 'telegram');
+  const filo = await chiama('GET', `${O}/posta/filo/${encodeURIComponent(tg.filo)}`);
+  assert.equal(filo.messaggi[0].da_nome, 'Dario Finto');
+  await chiama('POST', `${O}/posta/invia`, { canale: 'jazz', filo: tg.filo, testo: 'Rispondo io domani. (nota interna)' });
+  assert.equal((await chiama('GET', `${O}/posta/filo/${encodeURIComponent(tg.filo)}`)).messaggi.length, 2);
+  assert.equal((await chiama('GET', `${O}/posta?canale=telegram`)).fili[0].da_leggere, 0, 'aperto il filo, è letto');
+  assert.equal((await chiama('GET', `${O}/posta?q=inscribirme`)).fili.length, 1);
+  await chiama('POST', `${O}/posta/filo/${encodeURIComponent(tg.filo)}/archivia`, {});
+  assert.equal((await chiama('GET', `${O}/posta`)).fili.length, 1);
+  assert.equal((await chiama('GET', `${O}/posta?archivio=1`)).fili.length, 1);
+  await chiama('POST', `${O}/posta/invia`, { canale: 'gmail', testo: 'x' }, { atteso: 400 });
+  await chiama('POST', `${O}/posta/invia`, { canale: 'outlook', testo: 'x' }, { atteso: 400 });
+  await chiama('POST', `${O}/microsoft/collega`, {}, { atteso: 503 });
+  await chiama('POST', `${O}/posta/invia`, { canale: 'gmail', conto: 'segreteria@esempio.it', a: 'non-email', testo: 'x' }, { atteso: 400 });
+  await chiama('POST', `${O}/posta/${tg.id}/traduci`, {}, { atteso: 503 });
+  await chiama('POST', `${O}/posta/${tg.id}/bozza`, {}, { atteso: 503 });
+  const rt = await chiama('POST', `${O}/risposte`, { nome: 'Grazie', testo: 'Grazie, ti rispondiamo presto.', automatica: true, canali: ['telegram', 'whatsapp'] });
+  assert.deepEqual(rt[0].canali, ['telegram', 'whatsapp']);
+  await chiama('POST', `${O}/risposte`, { nome: 'X', testo: 'y', canali: ['piccione'] }, { atteso: 400 });
+  assert.equal(typeof (await chiama('POST', `${O}/posta/comunicazione`, { conto: 'segreteria@esempio.it', ruolo: 'socio', oggetto: 'Assemblea', testo: 'Ciao {nome}', prova: true })).destinatari, 'number');
+  const { chiave: kApp } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzDonor' });
+  await chiama('POST', '/v1/messaggi', { app: 'JazzDonor', oggetto: 'Nuova donazione', testo: 'Pierre Faux ha donato 50,00 €' }, { senzaCookie: true, headers: { authorization: `Bearer ${kApp}` } });
+  assert.ok((await chiama('GET', `${O}/posta?canale=app`)).fili[0].testo.includes('50,00'));
+  passo('inbox condivisa: fili per canale, persona riconosciuta, note interne, letti, ricerca, archivio, risposte tipo, comunicazioni col consenso, messaggi da altre app');
 }
 passo('AI e connettori: chiavi controllate, AI spenta senza chiavi, webhook Telegram e WhatsApp con firma, segreti mai mostrati');
 
