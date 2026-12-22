@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { Link, usePercorso, impostaParametro } from '../router.jsx';
-import { useOrg, useDati, Stati, Testata, Scrive, Campo, Finestra, useModulo, Errore, Invia, dataBreve, euro, euroCampo, oggiISO } from '../ui.jsx';
+import { useOrg, useDati, Stati, Testata, Scrive, Campo, Finestra, useModulo, Errore, Invia, dataBreve, euro, euroCampo, oggiISO, Allegati } from '../ui.jsx';
 
 const METODI = { contanti: 'Contanti', bonifico: 'Bonifico', carta: 'Carta', altro: 'Altro' };
 
@@ -23,6 +23,7 @@ export default function Quote() {
   const anno = +(parametri.get('anno') || oggiISO().slice(0, 4));
   const q = useDati(`/org/${org.slug}/quote?anno=${anno}`);
   const [chi, setChi] = useState(null); // la riga di chi paga
+  const [docPag, setDocPag] = useState(null); // il pagamento di cui si vedono i documenti
   const [avviso, setAvviso] = useState('');
   const chiudi = () => setChi(null);
   const m = useModulo({}, async v => {
@@ -60,11 +61,15 @@ export default function Quote() {
                 <tr key={g.id} className={g.annullata ? 'riga--spenta' : ''}><td className="num">{g.ricevuta}/{anno}</td><td>{dataBreve(g.data)}</td><td>{g.nome}</td>
                   <td className="num">{euro(g.importo_cent)}</td><td>{METODI[g.metodo]}{g.annullata ? <span className="tabella__meta">Annullata</span> : ''}</td>
                   <td className="azioni">{!g.annullata && <><Link a={`/stampa/ricevuta/${g.id}`} className="btn btn--piccolo">Ricevuta</Link>
-                    <Scrive><button type="button" className="btn btn--piccolo btn--testo" onClick={() => annulla(g)}>Annulla</button></Scrive></>}</td></tr>))}</tbody>
+                    <Scrive><button type="button" className="btn btn--piccolo btn--testo" onClick={() => annulla(g)}>Annulla</button></Scrive></>}
+                    <button type="button" className="btn btn--piccolo btn--testo" onClick={() => setDocPag(g)}>Documenti</button></td></tr>))}</tbody>
             </table>
           </section>}
         </>)}
       </Stati>
+      <section className="sezione"><Allegati key={anno} ambito="quote" rif={anno} titolo={`Documenti delle quote ${anno}`} vuoto="Delibera della quota, estratti conto, elenchi: PDF, Word, Excel, CSV, XML." /></section>
+      <Finestra aperta={!!docPag} chiudi={() => setDocPag(null)} titolo={`Ricevuta n. ${docPag?.ricevuta}/${anno}`}>
+        {docPag && <Allegati key={docPag.id} ambito="pagamento" rif={docPag.id} titolo="Documenti del pagamento" vuoto="Contabile del bonifico, scontrino POS, altro." />}</Finestra>
       <Finestra aperta={!!chi} chiudi={chiudi} titolo={`Pagamento di ${chi?.nome || ''}`}>
         <form className="modulo" onSubmit={m.manda}>
           <Campo etichetta="Importo (€)"><input {...m.campo('importo', { inputMode: 'decimal', required: true })} /></Campo>

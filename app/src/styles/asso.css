@@ -95,3 +95,5 @@
 select.tag { border: 0; font: inherit; font-size: var(--text-xs); padding: 2px 6px; }
 .foglio + .foglio, section.foglio + section { margin-top: var(--space-lg); }
 img.spazio__logo { width: 32px; height: 32px; object-fit: contain; max-height: none; padding: 2px; }
+.finestra__testa { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-sm); }
+.finestra__testa h2 { margin: 0; }

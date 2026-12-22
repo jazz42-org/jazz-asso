@@ -103,7 +103,7 @@ export function Finestra({ aperta, chiudi, titolo, children, larga }) {
   return (
     <dialog ref={r} className={'finestra finestra--modulo' + (larga ? ' finestra--larga' : '')} aria-label={titolo} onClose={chiudi}
       onClick={e => { if (e.target === e.currentTarget) chiudi(); }}>
-      {aperta && <div className="finestra__dentro"><h2>{titolo}</h2>{children}</div>}
+      {aperta && <div className="finestra__dentro"><div className="finestra__testa"><h2>{titolo}</h2><button type="button" className="btn btn--piccolo btn--testo" onClick={chiudi} aria-label="Chiudi">✕</button></div>{children}</div>}
     </dialog>);
 }
 

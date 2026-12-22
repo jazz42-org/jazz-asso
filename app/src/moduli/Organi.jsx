@@ -1,8 +1,8 @@
 // Organi e verbali: chi ricopre cosa e da quando; verbali numerati per organo, bloccati dopo l'approvazione.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Link } from '../router.jsx';
-import { useOrg, useDati, Stati, Testata, Scrive, Campo, Finestra, useModulo, Errore, Invia, ScegliPersona, dataBreve, oggiISO } from '../ui.jsx';
+import { Link, usePercorso, impostaParametro } from '../router.jsx';
+import { useOrg, useDati, Stati, Testata, Scrive, Campo, Finestra, useModulo, Errore, Invia, ScegliPersona, dataBreve, oggiISO, Allegati } from '../ui.jsx';
 
 export const ORGANI = { assemblea: 'Assemblea dei soci', consiglio: 'Consiglio direttivo', controllo: 'Organo di controllo', altro: 'Altro' };
 
@@ -20,6 +20,7 @@ function Carica({ carica, chiudi, salvata }) {
         <Campo etichetta="Dal"><input {...m.campo('dal', { type: 'date', required: true })} /></Campo>
         <Campo etichetta="Al" aiuto="Vuoto se è ancora in carica."><input {...m.campo('al', { type: 'date' })} /></Campo>
       </div>
+      {carica?.id && <Allegati ambito="carica" rif={carica.id} titolo="Documenti della carica" vuoto="Accettazione della carica, delibera di nomina." />}
       {org.ets && org.runts ? <p className="tabella__meta">Nomine e cessazioni vanno depositate al RUNTS entro 30 giorni: la scadenza compare da sola.</p> : null}
       <Errore testo={m.errore} /><div className="modulo__azioni"><Invia attesa={m.attesa}>Salva</Invia><button type="button" className="btn" onClick={chiudi}>Annulla</button></div>
     </form>);
@@ -51,6 +52,7 @@ function Verbale({ verbale, chiudi, salvato }) {
         <Campo etichetta="Testo del verbale"><textarea {...m.campo('testo', { rows: 14 })} /></Campo>
         {org.ets ? <label className="scelta"><input {...m.spunta('modifica_statuto')} />Questo verbale modifica lo statuto{org.runts ? ' (deposito al RUNTS entro 30 giorni)' : ''}</label> : null}
       </fieldset>
+      {verbale?.id ? <Allegati ambito="verbale" rif={verbale.id} titolo="Allegati del verbale" vuoto="Foglio presenze, rendiconto, scansione firmata." /> : <p className="tabella__meta">Gli allegati si caricano dopo aver salvato la bozza.</p>}
       {bloccato && <p className="tabella__meta">Approvato il {dataBreve(verbale.approvato?.slice(0, 10))}: non si modifica più.</p>}
       <Errore testo={m.errore} />
       <div className="modulo__azioni">
@@ -65,7 +67,11 @@ function Verbale({ verbale, chiudi, salvato }) {
 export default function Organi() {
   const { org } = useOrg();
   const c = useDati(`/org/${org.slug}/cariche`), v = useDati(`/org/${org.slug}/verbali`);
-  const [carica, setCarica] = useState(null), [verbale, setVerbale] = useState(null);
+  const [carica, setCarica] = useState(null), [verbale, setVerbaleStato] = useState(null);
+  // Arrivando da Cerca (?verbale=id) si apre subito il verbale.
+  const apri = usePercorso().parametri.get('verbale');
+  useEffect(() => { const x = apri && v.dati?.find(y => String(y.id) === apri); if (x) setVerbaleStato(x); }, [apri, v.dati]);
+  const setVerbale = x => { setVerbaleStato(x); if (!x && apri) impostaParametro('verbale', ''); };
   const togliCarica = async k => { if (!confirm(`Togliere la carica di ${k.nome}? Se è solo finita, scrivi la data di fine.`)) return; await api(`/org/${org.slug}/cariche/${k.id}`, { metodo: 'DELETE' }); c.ricarica(); };
   return (
     <>
