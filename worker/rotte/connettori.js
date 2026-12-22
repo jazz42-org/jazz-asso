@@ -115,7 +115,7 @@ export async function salvaMessaggio(db, orgId, m) {
 // Telegram: firma = il segreto scelto da noi, rimandato da Telegram in un'intestazione.
 rotta('POST', '/api/webhook/telegram/:oid', 'pubblico', async ({ env, db, req, p, corpo }) => {
   const orgId = id(p.oid), t = await leggiConnettore(env, db, orgId, 'telegram').catch(() => null);
-  if (!t || req.headers.get('x-telegram-bot-api-secret-token') !== t.segreto) throw new Errore('Non autorizzato.', 401);
+  if (!t || !await auth.uguali(req.headers.get('x-telegram-bot-api-secret-token'), t.segreto)) throw new Errore('Non autorizzato.', 401);
   const m = corpo.message;
   const org = await db.prepare('SELECT * FROM organizzazioni WHERE id = ?').bind(orgId).first();
   if (m?.chat && (m.text || m.caption)) await dopoArrivo(env, db, org, await salvaMessaggio(db, orgId, { canale: 'telegram', conto: t.pubblico.bot, filo: `telegram:${m.chat.id}`, esterno_id: `${m.chat.id}:${m.message_id}`,
@@ -126,14 +126,14 @@ rotta('POST', '/api/webhook/telegram/:oid', 'pubblico', async ({ env, db, req, p
 // WhatsApp: GET per la verifica dell'indirizzo, POST firmato con HMAC SHA-256 del segreto dell'app.
 rotta('GET', '/api/webhook/whatsapp/:oid', 'pubblico', async ({ env, db, url, p }) => {
   const w = await leggiConnettore(env, db, id(p.oid), 'whatsapp').catch(() => null);
-  if (!w || url.searchParams.get('hub.mode') !== 'subscribe' || url.searchParams.get('hub.verify_token') !== w.verifica) throw new Errore('Non autorizzato.', 403);
+  if (!w || url.searchParams.get('hub.mode') !== 'subscribe' || !await auth.uguali(url.searchParams.get('hub.verify_token'), w.verifica)) throw new Errore('Non autorizzato.', 403);
   return new Response(url.searchParams.get('hub.challenge') || '', { headers: { 'content-type': 'text/plain' } });
 });
 const hmac = async (segreto, testo) => [...new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', new TextEncoder().encode(segreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), new TextEncoder().encode(testo)))].map(b => b.toString(16).padStart(2, '0')).join('');
 rotta('POST', '/api/webhook/whatsapp/:oid', 'pubblico', async ({ env, db, req, p, grezzo, corpo }) => {
   const orgId = id(p.oid), w = await leggiConnettore(env, db, orgId, 'whatsapp').catch(() => null);
   const firma = (req.headers.get('x-hub-signature-256') || '').replace(/^sha256=/, '');
-  if (!w || !firma || firma !== await hmac(w.app_segreto, grezzo)) throw new Errore('Firma non valida.', 401);
+  if (!w || !firma || !await auth.uguali(firma, await hmac(w.app_segreto, grezzo))) throw new Errore('Firma non valida.', 401);
   const org = await db.prepare('SELECT * FROM organizzazioni WHERE id = ?').bind(orgId).first();
   for (const e of corpo.entry || []) for (const c of e.changes || []) {
     const v = c.value || {}, nomi = Object.fromEntries((v.contacts || []).map(x => [x.wa_id, x.profile?.name]));
@@ -180,7 +180,8 @@ const ESPORTA = { 'application/vnd.google-apps.document': ['application/vnd.open
   'application/vnd.google-apps.spreadsheet': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
   'application/vnd.google-apps.presentation': ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'] };
 export const idDrive = s => String(s || '').match(/\/d\/([\w-]{20,})/)?.[1] || String(s || '').match(/[?&]id=([\w-]{20,})/)?.[1] || (/^[\w-]{20,}$/.test(s) ? s : null);
-rotta('POST', '/api/org/:slug/documenti/drive', 'scrive', async ({ env, db, org, corpo, utente }) => {
+// Solo l'amministratore: l'account Google collegato potrebbe vedere anche file non dell'ente.
+rotta('POST', '/api/org/:slug/documenti/drive', 'admin', async ({ env, db, org, corpo, utente }) => {
   const fid = idDrive(corpo.link);
   if (!fid) throw new Errore('Incolla il link del file di Google Drive.');
   const tk = await tokenGoogle(env, db, org.id, testo(corpo.conto, 'account Google', { obbligatorio: true }));

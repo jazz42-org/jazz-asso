@@ -37,8 +37,9 @@ async function api(req, env) {
   }
   if (r.livello === 'app') {
     const t = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-    const k = t && await db.prepare('SELECT id, org_id FROM chiavi_app WHERE hash = ?').bind(await auth.sha(t)).first();
+    const k = t && await db.prepare('SELECT id, org_id, ambiti FROM chiavi_app WHERE hash = ?').bind(await auth.sha(t)).first();
     if (!k) return json({ errore: 'Chiave mancante o non valida.' }, 401);
+    if (!JSON.parse(k.ambiti).includes(r.ambito)) return json({ errore: 'Questa chiave non vale per questo uso: creane una apposta in Impostazioni.' }, 403);
     ctx.org = await db.prepare('SELECT * FROM organizzazioni WHERE id = ?').bind(k.org_id).first();
     await db.prepare("UPDATE chiavi_app SET ultimo_uso = datetime('now') WHERE id = ?").bind(k.id).run();
   } else {
@@ -68,6 +69,7 @@ export default {
     try { return await api(req, env); }
     catch (e) {
       if (e instanceof Errore || Number.isInteger(e.stato)) return json({ errore: e.message }, e.stato); // anche ai.js e segreti.js
+      if (e instanceof URIError) return json({ errore: 'Indirizzo non valido.' }, 400);
       const m = String(e?.message || e);
       if (/verbale approvato/.test(m)) return json({ errore: m.match(/Il verbale approvato[^.]*\./)[0] }, 409);
       if (/FOREIGN KEY/.test(m)) return json({ errore: 'Non si può cancellare: è nel libro soci, nelle quote o nelle cariche.' }, 409);

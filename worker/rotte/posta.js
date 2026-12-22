@@ -395,10 +395,11 @@ rotta('POST', '/api/org/:slug/posta/comunicazione', 'scrive', async ({ env, db, 
 // --- Messaggi dalle altre app Jazz (chiave in Impostazioni, Rubrica per le app) ---
 rotta('POST', '/api/v1/messaggi', 'app', async ({ db, org, corpo }) => {
   const app = testo(corpo.app, 'app', { obbligatorio: true, max: 60 });
+  if (!/^[\p{L}]/u.test(app)) throw new Errore("Il nome dell'app deve iniziare con una lettera.");
   const mid = await salvaMessaggio(db, org.id, { canale: 'app', conto: app, filo: `app:${app}:${testo(corpo.filo, 'filo', { max: 100 }) || crypto.randomUUID()}`, da_nome: app,
     oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }), testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 20_000 }), email: testo(corpo.email, 'email', { max: 200 }) });
   return { id: mid };
-});
+}, { ambito: 'posta' });
 
 // Lo stesso protocollo dal lato di chi dà la posta (PROTOCOLLO-POSTA.md): un'altra app Jazz legge i messaggi arrivati e risponde.
 // Non passa i messaggi che vengono a loro volta da app collegate, così due app non si rimandano la stessa posta.
@@ -407,11 +408,11 @@ rotta('GET', '/api/v1/posta', 'app', async ({ db, org, url }) => {
   const { results } = await db.prepare(`SELECT id, filo, canale, da, da_nome, oggetto, testo, data FROM messaggi
     WHERE org_id = ? AND verso = 'entra' AND canale NOT IN ('app', 'jazz') AND data > ? ORDER BY data LIMIT 100`).bind(org.id, dopo).all();
   return { messaggi: results.map(m => ({ ...m, id: String(m.id) })) };
-});
+}, { ambito: 'posta' });
 rotta('POST', '/api/v1/posta/rispondi', 'app', async ({ env, db, org, corpo }) => {
   const filo = testo(corpo.filo, 'filo', { obbligatorio: true, max: 200 });
   const ultimo = await db.prepare("SELECT canale, conto, da FROM messaggi WHERE org_id = ? AND filo = ? AND canale NOT IN ('app', 'jazz') ORDER BY data DESC LIMIT 1").bind(org.id, filo).first();
   if (!ultimo) throw new Errore('Conversazione non trovata.', 404);
   return { id: String(await invia(env, db, org, { canale: ultimo.canale, conto: ultimo.conto, a: ultimo.da, filo, testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 50_000 }),
     oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }) })) };
-});
+}, { ambito: 'posta' });

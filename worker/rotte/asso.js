@@ -14,16 +14,24 @@ const VERSIONE_RUBRICA = 1; // cresce se cambia la forma della rubrica letta dal
 export const ORGANI = ['assemblea', 'consiglio', 'controllo', 'altro'];
 export const CONSENSI = ['comunicazioni', 'newsletter', 'foto'];
 // Accesso
-rotta('GET', '/api/auth/io', 'pubblico', async ({ db, utente }) => {
+// Il primo account, fuori da questo computer, chiede il SEGRETO dell'installazione: chi trova il sito appena pubblicato non diventa amministratore.
+const locale = url => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+rotta('GET', '/api/auth/io', 'pubblico', async ({ db, utente, url }) => {
   const { n } = await db.prepare('SELECT count(*) AS n FROM utenti').first();
-  return { utente, primo: n === 0 };
+  return { utente, primo: n === 0, ...(n === 0 && !locale(url) && { codice: true }) };
 });
 const entra = async (ctx, utenteId, resta) => {
   const s = await auth.nuovaSessione(ctx.db, utenteId, resta);
   return json({ ok: true }, 200, { 'set-cookie': auth.cookie(s.token, s.maxAge, ctx.url.protocol === 'https:') });
 };
-rotta('POST', '/api/auth/primo', 'pubblico', async ctx => entra(ctx, await auth.primoUtente(ctx.db, ctx.corpo), true));
-rotta('POST', '/api/auth/entra', 'pubblico', async ctx => entra(ctx, await auth.accedi(ctx.db, ctx.corpo.email, ctx.corpo.password), !!ctx.corpo.resta));
+rotta('POST', '/api/auth/primo', 'pubblico', async ctx => {
+  if (!locale(ctx.url)) {
+    if (!ctx.env.SEGRETO) throw new Errore('Prima imposta il segreto SEGRETO del server (vedi README).', 503);
+    if (!await auth.uguali(ctx.corpo.codice, ctx.env.SEGRETO)) throw new Errore('Codice di installazione sbagliato: è il SEGRETO messo con wrangler secret put.', 403);
+  }
+  return entra(ctx, await auth.primoUtente(ctx.db, ctx.corpo), true);
+});
+rotta('POST', '/api/auth/entra', 'pubblico', async ctx => entra(ctx, await auth.accedi(ctx.db, ctx.corpo.email, ctx.corpo.password, ctx.req.headers.get('cf-connecting-ip') || ''), !!ctx.corpo.resta));
 rotta('POST', '/api/auth/invito', 'pubblico', async ctx => entra(ctx, await auth.accettaInvito(ctx.db, ctx.corpo), false));
 rotta('POST', '/api/auth/esci', 'pubblico', async ctx => {
   const t = auth.leggiCookie(ctx.req);
@@ -322,10 +330,13 @@ rotta('POST', '/api/org/:slug/scadenze/fatta', 'scrive', async ({ db, org, corpo
 });
 
 // Chiavi per le altre app Jazz: si mostrano una volta sola, si salva l'impronta.
-rotta('GET', '/api/org/:slug/chiavi', 'admin', async ({ db, org }) => (await db.prepare('SELECT id, nome, creata, ultimo_uso FROM chiavi_app WHERE org_id = ? ORDER BY id').bind(org.id).all()).results);
+// Ogni chiave vale solo per ciò che si sceglie: rubrica (JazzSocial), memoria (domande ai documenti), posta (Inbox unica: legge, risponde, aggiunge messaggi).
+export const AMBITI_CHIAVE = ['rubrica', 'memoria', 'posta'];
+rotta('GET', '/api/org/:slug/chiavi', 'admin', async ({ db, org }) => (await db.prepare('SELECT id, nome, ambiti, creata, ultimo_uso FROM chiavi_app WHERE org_id = ? ORDER BY id').bind(org.id).all()).results.map(k => ({ ...k, ambiti: JSON.parse(k.ambiti) })));
 rotta('POST', '/api/org/:slug/chiavi', 'admin', async ({ db, org, corpo }) => {
-  const t = 'jazz_' + auth.token();
-  await db.prepare('INSERT INTO chiavi_app (org_id, nome, hash) VALUES (?, ?, ?)').bind(org.id, testo(corpo.nome, 'nome', { obbligatorio: true }), await auth.sha(t)).run();
+  const t = 'jazz_' + auth.token(), ambiti = [...new Set(Array.isArray(corpo.ambiti) ? corpo.ambiti : ['rubrica'])].map(a => scelta(a, AMBITI_CHIAVE, 'Uso della chiave'));
+  if (!ambiti.length) throw new Errore('Scegli a cosa serve la chiave.');
+  await db.prepare('INSERT INTO chiavi_app (org_id, nome, hash, ambiti) VALUES (?, ?, ?, ?)').bind(org.id, testo(corpo.nome, 'nome', { obbligatorio: true }), await auth.sha(t), JSON.stringify(ambiti)).run();
   return { chiave: t };
 });
 rotta('DELETE', '/api/org/:slug/chiavi/:kid', 'admin', async ({ db, org, p: { kid } }) => {
@@ -342,7 +353,7 @@ rotta('GET', '/api/v1/rubrica', 'app', async ({ db, org, url }) => {
     .map(p => ({ id: p.id, nome: p.nome, cognome: p.cognome, email: p.email, telefono: p.telefono, ruoli: p.ruoli,
       consensi: Object.fromEntries(CONSENSI.map(c => [c, p.consensi[c] === 1])), aggiornata: p.aggiornata }));
   return { versione: VERSIONE_RUBRICA, ente: { slug: org.slug, nome: org.nome, tipo: org.tipo }, persone };
-});
+}, { ambito: 'rubrica' });
 
 // Proprietà a scelta (come Notion) di rubrica e libro soci.
 const tabella = v => scelta(v, ['persone', 'libro'], 'Tabella');

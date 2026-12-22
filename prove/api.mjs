@@ -117,6 +117,10 @@ passo('inviti: il lettore vede solo il suo ente e non scrive, invito monouso, bl
 const { chiave } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzSocial' });
 await chiama('GET', '/v1/rubrica', undefined, { senzaCookie: true, atteso: 401 });
 const ru = await chiama('GET', '/v1/rubrica?consenso=newsletter', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` } });
+// La chiave della rubrica non apre la posta né la memoria.
+await chiama('GET', '/v1/posta', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` }, atteso: 403 });
+await chiama('POST', '/v1/posta/rispondi', { filo: 'x', testo: 'x' }, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` }, atteso: 403 });
+await chiama('GET', '/v1/brain/cerca?q=x', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` }, atteso: 403 });
 assert.equal(ru.versione, 1);
 assert.deepEqual(ru.persone.map(p => p.nome), ['Anna']);
 assert.ok(!('codice_fiscale' in ru.persone[0]) && !('data_nascita' in ru.persone[0]));
@@ -282,7 +286,8 @@ if (CARTELLA) {
   assert.deepEqual(rt[0].canali, ['telegram', 'whatsapp']);
   await chiama('POST', `${O}/risposte`, { nome: 'X', testo: 'y', canali: ['piccione'] }, { atteso: 400 });
   assert.equal(typeof (await chiama('POST', `${O}/posta/comunicazione`, { conto: 'segreteria@esempio.it', ruolo: 'socio', oggetto: 'Assemblea', testo: 'Ciao {nome}', prova: true })).destinatari, 'number');
-  const { chiave: kApp } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzDonor' });
+  const { chiave: kApp } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzDonor', ambiti: ['posta'] });
+  await chiama('POST', '/v1/messaggi', { app: '3', testo: 'finto' }, { senzaCookie: true, headers: { authorization: `Bearer ${kApp}` }, atteso: 400 });
   await chiama('POST', '/v1/messaggi', { app: 'JazzDonor', oggetto: 'Nuova donazione', testo: 'Pierre Faux ha donato 50,00 €' }, { senzaCookie: true, headers: { authorization: `Bearer ${kApp}` } });
   assert.ok((await chiama('GET', `${O}/posta`)).fili.find(x => x.fonte === 'app' && x.cartella === 'jazz').testo.includes('50,00'));
   // Editor: la nota in HTML si salva come testo; le parti da completare fermano l'invio; la firma si sceglie solo per una casella collegata.
@@ -302,7 +307,7 @@ passo('AI e connettori: chiavi controllate, AI spenta senza chiavi, webhook Tele
 await manda(`${O}/documenti?ambito=ente`, 'regolamento finto.csv', 'articolo;testo\n1;Lo scopo del circolo è la musica jazzistica per tutti\n2;Le prove si tengono il sabato', 'text/csv');
 assert.equal((await chiama('POST', `${O}/brain/chiedi`, { domanda: 'zebra ornitorinco' })).risposta, null);
 await chiama('POST', `${O}/brain/chiedi`, { domanda: 'qual è lo scopo della musica jazzistica?' }, { atteso: 503 });
-const { chiave: kBrain } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzGrant' });
+const { chiave: kBrain } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzGrant', ambiti: ['memoria'] });
 const pz = await chiama('GET', '/v1/brain/cerca?q=musica%20jazzistica', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${kBrain}` } });
 assert.ok(pz.pezzi[0].testo.includes('jazzistica'));
 await chiama('GET', '/v1/brain/cerca?q=musica', undefined, { senzaCookie: true, atteso: 401 });
@@ -354,9 +359,12 @@ const stati = await chiama('GET', `${O}/collegamenti`);
 assert.equal(stati.find(c => c.nome === 'JazzGrant').posta_stato, 'ok');
 assert.equal(stati.find(c => c.nome === 'JazzGrant finto').posta_stato, 'non raggiungibile');
 finta.close();
-const data = await chiama('GET', '/v1/posta', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${kBrain}` } });
+await chiama('GET', '/v1/posta', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${kBrain}` }, atteso: 403 });
+const { chiave: kPosta } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzGrant posta', ambiti: ['posta'] });
+await chiama('POST', `${O}/chiavi`, { nome: 'Niente', ambiti: ['tutto'] }, { atteso: 400 });
+const data = await chiama('GET', '/v1/posta', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${kPosta}` } });
 assert.ok(data.messaggi.every(m => m.canale !== 'app' && m.canale !== 'jazz'), 'non ripassa la posta delle app');
-passo('inbox unica con le app Jazz: posta letta da una finta JazzGrant senza doppioni, risposta che torna all\'app, stato del collegamento');
+passo('inbox unica con le app Jazz: chiavi valide solo per il loro uso, posta letta da una finta JazzGrant senza doppioni, risposta che torna all\'app, stato del collegamento');
 
 await chiama('POST', '/auth/esci', {});
 await chiama('GET', '/org', undefined, { atteso: 401 });

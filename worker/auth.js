@@ -10,6 +10,12 @@ const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const daHex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
 export const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+// Confronto a tempo costante di due testi qualsiasi: si confrontano le loro impronte, che hanno sempre la stessa lunghezza.
+export async function uguali(a, b) {
+  const [x, y] = await Promise.all([a, b].map(s => crypto.subtle.digest('SHA-256', enc.encode(String(s ?? ''))).then(d => new Uint8Array(d))));
+  let diff = 0; for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0 && a != null && b != null;
+}
 export const token = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 export const normaEmail = e => String(e || '').trim().toLowerCase();
 const emailValida = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
@@ -55,36 +61,38 @@ export async function nuovaSessione(db, utenteId, resta) {
   return { token: t, maxAge: resta ? DURATA / 1000 : null };
 }
 
-// Troppi tentativi sbagliati sulla stessa email: si aspetta 15 minuti.
-export async function accedi(db, email, password) {
+// Troppi tentativi sbagliati: 10 sulla stessa email dallo stesso indirizzo, o 50 dallo stesso indirizzo; si aspetta 15 minuti.
+// La coppia email+indirizzo impedisce a chi sta altrove di chiudere fuori l'amministratore.
+export async function accedi(db, email, password, ip = '') {
   email = normaEmail(email);
-  const chiave = 'login:' + email, da = Date.now() - FINESTRA;
-  const { n } = await db.prepare('SELECT count(*) AS n FROM tentativi WHERE chiave = ? AND quando > ?').bind(chiave, da).first();
-  if (n >= TENTATIVI) throw new Errore('Troppi tentativi: riprova tra 15 minuti.', 429);
+  const chiave = `login:${email}|${ip}`, daIp = 'ip:' + ip, da = Date.now() - FINESTRA;
+  const conta = async k => (await db.prepare('SELECT count(*) AS n FROM tentativi WHERE chiave = ? AND quando > ?').bind(k, da).first()).n;
+  if (await conta(chiave) >= TENTATIVI || await conta(daIp) >= TENTATIVI * 5) throw new Errore('Troppi tentativi: riprova tra 15 minuti.', 429);
   const u = await db.prepare('SELECT id, hash FROM utenti WHERE email = ? AND attivo = 1').bind(email).first();
   const ok = await verificaPassword(password, u?.hash || FINTO);
   if (!u || !ok) {
-    await db.batch([db.prepare('DELETE FROM tentativi WHERE quando < ?').bind(da), db.prepare('INSERT INTO tentativi (chiave, quando) VALUES (?, ?)').bind(chiave, Date.now())]);
+    await db.batch([db.prepare('DELETE FROM tentativi WHERE quando < ?').bind(da), db.prepare('INSERT INTO tentativi (chiave, quando) VALUES (?, ?), (?, ?)').bind(chiave, Date.now(), daIp, Date.now())]);
     throw new Errore('Email o password sbagliate.', 401);
   }
   await db.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(chiave).run();
   return u.id;
 }
 
-// Il primo utente: solo quando non ce n'è nessuno, diventa amministratore.
+// Il primo utente: solo quando non ce n'è nessuno, diventa amministratore. Controllo e inserimento in un passo solo: due richieste insieme non fanno due admin.
 export async function primoUtente(db, { nome, email, password }) {
   const { n } = await db.prepare('SELECT count(*) AS n FROM utenti').first();
   if (n > 0) throw new Errore("L'amministratore esiste già: entra con il tuo account.", 409);
-  return creaUtente(db, { nome, email, password, ruolo: 'admin' });
+  return creaUtente(db, { nome, email, password, ruolo: 'admin', soloSePrimo: true });
 }
 
-export async function creaUtente(db, { nome, email, password, ruolo }) {
+export async function creaUtente(db, { nome, email, password, ruolo, soloSePrimo = false }) {
   email = normaEmail(email); nome = String(nome || '').trim();
   if (!nome) throw new Errore('Scrivi il tuo nome.');
   if (!emailValida(email)) throw new Errore('Email non valida.');
   controllaPassword(password);
   if (await db.prepare('SELECT 1 FROM utenti WHERE email = ?').bind(email).first()) throw new Errore('Esiste già un account con questa email.', 409);
-  const r = await db.prepare('INSERT INTO utenti (email, nome, ruolo, hash) VALUES (?, ?, ?, ?) RETURNING id').bind(email, nome, ruolo, await hashPassword(password)).first();
+  const r = await db.prepare(`INSERT INTO utenti (email, nome, ruolo, hash) SELECT ?, ?, ?, ?${soloSePrimo ? ' WHERE NOT EXISTS (SELECT 1 FROM utenti)' : ''} RETURNING id`).bind(email, nome, ruolo, await hashPassword(password)).first();
+  if (!r) throw new Errore("L'amministratore esiste già: entra con il tuo account.", 409);
   return r.id;
 }
 

@@ -74,7 +74,7 @@ rotta('GET', '/api/v1/brain/cerca', 'app', async ({ db, org, url }) => {
   const q = testo(url.searchParams.get('q'), 'q', { obbligatorio: true, max: 1000 });
   const docs = (await testiDi(db, org.id)).filter(d => !['persona', 'pagamento', 'sport', 'posta'].includes(d.ambito));
   return { ente: org.nome, pezzi: migliori(docs, q, 5).map(p => ({ nome: p.nome, testo: p.testo })) };
-});
+}, { ambito: 'memoria' });
 
 // Collegamenti ad altre app Jazz: la chiave si salva cifrata e non torna mai indietro.
 const urlValido = u => { let x; try { x = new URL(u); } catch { throw new Errore('Indirizzo non valido.'); }

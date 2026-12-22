@@ -41,18 +41,22 @@ function Utenti() {
     </section>);
 }
 
+const USI = { rubrica: 'Rubrica (sola lettura)', memoria: 'Memoria: cercare nei documenti', posta: 'Posta: leggere e rispondere' };
 function Chiavi() {
   const { org } = useOrg();
   const k = useDati(`/org/${org.slug}/chiavi`);
-  const [nuova, setNuova] = useState('');
-  const m = useModulo({ nome: '' }, async v => { setNuova((await api(`/org/${org.slug}/chiavi`, { metodo: 'POST', dati: v })).chiave); m.setV({ nome: '' }); k.ricarica(); });
-  const togli = async x => { if (!confirm(`Revocare la chiave «${x.nome}»? L'app che la usa non leggerà più la rubrica.`)) return; await api(`/org/${org.slug}/chiavi/${x.id}`, { metodo: 'DELETE' }); k.ricarica(); };
+  const [nuova, setNuova] = useState(''), [ambiti, setAmbiti] = useState(['rubrica']);
+  const m = useModulo({ nome: '' }, async v => { setNuova((await api(`/org/${org.slug}/chiavi`, { metodo: 'POST', dati: { ...v, ambiti } })).chiave); m.setV({ nome: '' }); k.ricarica(); });
+  const togli = async x => { if (!confirm(`Revocare la chiave «${x.nome}»? L'app che la usa non potrà più collegarsi.`)) return; await api(`/org/${org.slug}/chiavi/${x.id}`, { metodo: 'DELETE' }); k.ricarica(); };
   return (
     <section className="sezione">
-      <h2>Rubrica per le altre app Jazz</h2>
-      <p className="testata__sotto">Una chiave per app (per esempio JazzSocial). L'app legge nome, email, telefono, ruoli e consensi di {org.nome}, mai codice fiscale, nascita o indirizzo: <code>GET /api/v1/rubrica</code> con <code>Authorization: Bearer &lt;chiave&gt;</code>.</p>
+      <h2>Chiavi per le altre app Jazz</h2>
+      <p className="testata__sotto">Una chiave per app, e solo per ciò che le serve. La rubrica dà nome, email, telefono, ruoli e consensi di {org.nome}, mai codice fiscale, nascita o indirizzo. La posta permette di leggere i messaggi arrivati e di rispondere: dalla solo a un'altra app Jazz dell'ente.</p>
       <form className="vassoio" onSubmit={m.manda}>
         <Campo etichetta="Nome dell'app"><input {...m.campo('nome', { required: true, maxLength: 100, placeholder: 'JazzSocial' })} /></Campo>
+        <fieldset className="modulo"><legend className="campo__etichetta">Serve per</legend>
+          {Object.entries(USI).map(([a, n]) => <label key={a} className="accesso__spunta"><input type="checkbox" checked={ambiti.includes(a)} onChange={e => setAmbiti(e.target.checked ? [...ambiti, a] : ambiti.filter(x => x !== a))} /> {n}</label>)}
+        </fieldset>
         <Invia attesa={m.attesa}>Crea la chiave</Invia><Errore testo={m.errore} />
       </form>
       {nuova && <div className="utenti-link"><input readOnly value={nuova} onFocus={e => e.target.select()} aria-label="Chiave" />
@@ -61,8 +65,8 @@ function Chiavi() {
       <Stati stato={k} righe={2} vuoto={<p>Nessuna chiave.</p>}>
         {lista => (
           <table className="tabella">
-            <thead><tr><th>App</th><th>Creata</th><th>Ultimo uso</th><th><span className="visually-hidden">Azioni</span></th></tr></thead>
-            <tbody>{lista.map(x => <tr key={x.id}><td>{x.nome}</td><td>{dataBreve(x.creata.slice(0, 10))}</td><td>{x.ultimo_uso ? dataBreve(x.ultimo_uso.slice(0, 10)) : 'Mai'}</td>
+            <thead><tr><th>App</th><th>Serve per</th><th>Creata</th><th>Ultimo uso</th><th><span className="visually-hidden">Azioni</span></th></tr></thead>
+            <tbody>{lista.map(x => <tr key={x.id}><td>{x.nome}</td><td>{x.ambiti.map(a => USI[a]).join(', ')}</td><td>{dataBreve(x.creata.slice(0, 10))}</td><td>{x.ultimo_uso ? dataBreve(x.ultimo_uso.slice(0, 10)) : 'Mai'}</td>
               <td className="azioni"><button type="button" className="btn btn--piccolo btn--pericolo" onClick={() => togli(x)}>Revoca</button></td></tr>)}</tbody>
           </table>)}
       </Stati>

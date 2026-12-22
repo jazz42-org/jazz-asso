@@ -51,7 +51,7 @@ function PaginaAccesso({ titolo, sotto, children }) {
 }
 const ricarica = () => { location.href = '/'; };
 
-function Accesso({ primo }) {
+function Accesso({ primo, codice }) {
   const invito = new URLSearchParams(location.search).get('t');
   const m = useModulo({ resta: true }, async v => {
     if (!primo && !invito) { await api('/auth/entra', { metodo: 'POST', dati: v }); return ricarica(); }
@@ -65,6 +65,7 @@ function Accesso({ primo }) {
       sotto={primo ? "Sarai l'amministratore: potrai creare gli enti e invitare le altre persone." : invito ? 'Scegli il tuo nome e una password.' : 'Soci, quote, libri e scadenze della tua associazione.'}>
       <form className="accesso__modulo" onSubmit={m.manda}>
         {nuova && <Campo etichetta="Nome e cognome"><input {...m.campo('nome', { required: true, autoComplete: 'name' })} /></Campo>}
+        {primo && codice && <Campo etichetta="Codice di installazione" aiuto="È il SEGRETO che hai messo con wrangler secret put: così solo chi ha installato JazzAsso crea l'amministratore."><input {...m.campo('codice', { required: true, type: 'password', autoComplete: 'off' })} /></Campo>}
         {!invito && <Campo etichetta="Email"><input {...m.campo('email', { type: 'email', required: true, autoComplete: 'email' })} /></Campo>}
         <CampoPassword etichetta="Password" aiuto={nuova ? 'Almeno 12 caratteri.' : ''} {...m.campo('password', { required: true, minLength: nuova ? 12 : undefined, autoComplete: nuova ? 'new-password' : 'current-password' })} />
         {nuova && <CampoPassword etichetta="Conferma la password" {...m.campo('conferma', { required: true, autoComplete: 'new-password' })} />}
@@ -169,6 +170,6 @@ export default function App() {
   useEffect(() => { if (pref.dati?.tema && pref.dati.tema !== localStorage.getItem('jazz-tema')) applicaTema(pref.dati.tema); }, [pref.dati?.tema]);
   useEffect(() => { if (io.dati?.utente && percorso === '/') vai('/scadenze', { sostituisci: true }); }, [io.dati, percorso]);
   if (!io.dati) return <main className="contenuto"><div className="pagina"><Stati stato={io} righe={3} vuoto={null}>{() => null}</Stati></div></main>;
-  if (!io.dati.utente) return <Accesso primo={io.dati.primo} />;
+  if (!io.dati.utente) return <Accesso primo={io.dati.primo} codice={io.dati.codice} />;
   return <IoProvider value={io.dati.utente}><OrgProvider><Guscio io={io.dati.utente} /></OrgProvider></IoProvider>;
 }

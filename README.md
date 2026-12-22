@@ -51,6 +51,8 @@ GET /api/v1/rubrica?ruolo=socio&consenso=newsletter
 Authorization: Bearer <chiave creata in Impostazioni>
 ```
 
+Ogni chiave vale solo per gli usi scelti quando la si crea: rubrica, memoria (`GET /api/v1/brain/cerca`) o posta ([PROTOCOLLO-POSTA.md](PROTOCOLLO-POSTA.md)). Con un altro uso la risposta è `403`.
+
 Risponde con `versione`, `ente` e `persone` (id, nome, cognome, email, telefono, ruoli, consensi, aggiornata). Codice fiscale, data di nascita e indirizzo non escono mai.
 
 ## Pubblicare su Cloudflare (fai da te)
@@ -63,7 +65,7 @@ Workers e D1 rientrano nel piano gratuito. R2, dove vanno i file, ha una quota g
 4. `npx wrangler secret put SEGRETO`: una frase casuale di almeno 32 caratteri. Cifra chiavi e token dei collegamenti: se la perdi, vanno ricollegati.
 5. `npx wrangler d1 migrations apply jazzasso --remote`
 6. `npm run build && npx wrangler deploy`
-7. Apri l'indirizzo che ti dà wrangler: il primo account che crei diventa amministratore.
+7. Apri l'indirizzo che ti dà wrangler e crea il primo account, che diventa amministratore: ti chiede il codice di installazione, cioè il `SEGRETO` del passo 4. Così nessun altro può prenderselo prima di te.
 
 Per aggiornare: `git pull`, poi i passi 5 e 6.
 
