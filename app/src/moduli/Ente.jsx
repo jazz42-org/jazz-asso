@@ -1,6 +1,7 @@
 // L'ente: tipo, esercizio, iscrizioni ai registri. Il tipo decide quali moduli e scadenze compaiono.
 import { api } from '../api.js';
-import { vai } from '../router.jsx';
+import { vai, usePercorso, impostaParametro } from '../router.jsx';
+import Pif from './Pif.jsx';
 import { useState } from 'react';
 import { useOrg, Testata, Campo, useModulo, Errore, Invia, usePuoScrivere, Logo, Allegati, caricaFile } from '../ui.jsx';
 
@@ -38,15 +39,21 @@ function ModuloEnte({ iniziali, invia, bottone }) {
 
 export default function Ente() {
   const { org, elenco } = useOrg();
+  const vista = usePercorso().parametri.get('vista') === 'pif' ? 'pif' : 'dati';
   return (
     <>
       <Testata titolo={org.nome} sotto="I dati dell'ente. Cambiando il tipo cambiano i moduli nella barra a sinistra." />
+      <div className="schede" role="tablist">
+        {[['dati', "Dati dell'ente"], ['pif', 'PIF']].map(([k, n]) => <button key={k} type="button" role="tab" className="scheda" aria-selected={vista === k} onClick={() => { impostaParametro('lingua', ''); impostaParametro('vista', k === 'dati' ? '' : k); }}>{n}</button>)}
+      </div>
+      {vista === 'pif' ? <Pif /> : <>
       <ModuloEnte iniziali={org} bottone="Salva" invia={async v => { await api(`/org/${org.slug}`, { metodo: 'PUT', dati: v }); elenco.ricarica(); }} />
       <section className="foglio modulo"><h2 className="sezione__titolo">Logo</h2><CaricaLogo /></section>
       <section className="foglio modulo"><h2 className="sezione__titolo">Statuto e atto costitutivo</h2>
         <p className="tabella__meta">Lo statuto in vigore. Chi lo cerca con Cerca lo trova anche dentro il testo.</p>
         <Allegati ambito="statuto" titolo="Statuto" vuoto="Nessuno statuto caricato." />
         <Allegati ambito="ente" titolo="Altri documenti dell'ente" vuoto="Nessun documento." /></section>
+      </>}
     </>);
 }
 

@@ -1,8 +1,8 @@
-// Brain dell'ente: domande ai documenti caricati e alle app Jazz collegate, con le fonti; collegamenti e PIF per l'amministratore.
+// Memoria dell'ente, come in JazzGrant: documenti caricati, domande con le fonti, app Jazz collegate. Il PIF sta in Ente.
 import { useState } from 'react';
 import { api } from '../api.js';
 import { Link } from '../router.jsx';
-import { useOrg, useIo, useDati, Stati, Testata, Campo, CampoPassword, Errore, Invia, useModulo, dataBreve } from '../ui.jsx';
+import { useOrg, useIo, useDati, Stati, Testata, Campo, CampoPassword, Errore, Invia, useModulo, dataBreve, Allegati } from '../ui.jsx';
 
 function Chiedi() {
   const { org } = useOrg();
@@ -31,8 +31,8 @@ function Documenti() {
   const d = useDati(`/org/${org.slug}/documenti`, [org.slug]);
   return (
     <section className="foglio">
-      <h2>Cosa sa il brain</h2>
-      <p className="tabella__meta">Ogni file caricato nei moduli entra qui. Le scansioni e le foto senza testo non si leggono ancora: carica il PDF con il testo o il Word.</p>
+      <h2>Cosa c'è in memoria</h2>
+      <p className="tabella__meta">Entrano qui i file caricati sopra e quelli caricati negli altri moduli (statuto, verbali, quote). Le scansioni e le foto senza testo non si leggono ancora: carica il PDF con il testo o il Word.</p>
       <Stati stato={d} vuoto={<p>Nessun documento. Caricane uno in Ente, Organi o Quote.</p>}>{lista => {
         const letti = lista.filter(x => x.letto).length;
         return <><p><strong>{letti} di {lista.length}</strong> documenti hanno il testo leggibile.</p>
@@ -49,7 +49,7 @@ function Collegamenti() {
   return (
     <section className="foglio">
       <h2>App Jazz collegate</h2>
-      <p className="tabella__meta">Il brain chiede anche a loro e la loro posta arriva nell'inbox di JazzAsso, scheda App Jazz: JazzGrant, JazzDonor, un'altra JazzAsso. Serve l'indirizzo dell'app e una chiave creata lì. Le app collegate vedono solo i documenti dell'ente, mai rubrica e soci.</p>
+      <p className="tabella__meta">La Memoria chiede anche a loro e la loro posta arriva nell'inbox di JazzAsso, scheda App Jazz: JazzGrant, JazzDonor, un'altra JazzAsso. Serve l'indirizzo dell'app e una chiave creata lì. Le app collegate vedono solo i documenti dell'ente, mai rubrica e soci.</p>
       <Stati stato={d} vuoto={<p>Nessuna app collegata.</p>}>{l => <ul className="brain__documenti">{l.map(c => <li key={c.id}><strong>{c.nome}</strong> <span className="tabella__meta">{c.url}</span>{c.posta_stato && <span className={'tag' + (c.posta_stato === 'ok' ? ' tag--verde' : '')}>posta: {c.posta_stato}</span>} <button type="button" className="btn btn--piccolo btn--testo" onClick={() => togli(c)}>Scollega</button></li>)}</ul>}</Stati>
       <form className="modulo" onSubmit={m.manda}>
         <div className="griglia-campi">
@@ -63,28 +63,24 @@ function Collegamenti() {
     </section>);
 }
 
-function AttivaPif() {
-  const { org, elenco } = useOrg();
-  const d = useDati(`/org/${org.slug}/pif`, [org.slug]);
-  const [errore, setErrore] = useState('');
-  const cambia = async attivo => { setErrore(''); try { await api(`/org/${org.slug}/pif`, { metodo: 'PUT', dati: { ...d.dati.dati, attivo } }); d.ricarica(); elenco.ricarica(); } catch (e) { setErrore(e.message); } };
+
+function Carica() {
   return (
     <section className="foglio">
-      <h2>PIF per i progetti europei</h2>
-      <p className="tabella__meta">Il Partner Information Form serve a chi entra in progetti Erasmus+ e simili. Se lo accendi compare nel menu, con la bozza scritta dall'AI dai vostri documenti.</p>
-      <Stati stato={d}>{p => <label className="scelta"><input type="checkbox" checked={p.attivo} onChange={e => cambia(e.target.checked)} /> Mostra il modulo PIF</label>}</Stati>
-      <Errore testo={errore} />
+      <h2>Carica documenti</h2>
+      <p className="tabella__meta">Regolamenti, relazioni, bilanci, progetti, delibere: PDF, Word, Excel, CSV, XML. Il testo si legge e diventa cercabile.</p>
+      <Allegati ambito="memoria" titolo="Documenti della memoria" vuoto="Nessun documento caricato qui." />
     </section>);
 }
 
-export default function Brain() {
+export default function Memoria() {
   const admin = useIo()?.ruolo === 'admin';
   return (
     <>
-      <Testata titolo="Brain" sotto="Tutto quello che l'ente ha caricato, da interrogare in italiano semplice." />
+      <Testata titolo="Memoria" sotto="Documenti e conoscenze dell'ente, da interrogare in italiano semplice." />
       <Chiedi />
+      <Carica />
       <Documenti />
       {admin && <Collegamenti />}
-      {admin && <AttivaPif />}
     </>);
 }

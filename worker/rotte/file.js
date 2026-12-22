@@ -3,7 +3,7 @@ import { estraiTesto, mimeDi, estensione } from '../../logica/testo.js';
 import { Errore, testo, id, rotta } from '../http.js';
 import { token } from '../auth.js';
 
-export const AMBITI = ['ente', 'statuto', 'persona', 'pagamento', 'quote', 'verbale', 'carica', 'sport', 'struttura', 'polizza', 'posta', 'pif'];
+export const AMBITI = ['ente', 'statuto', 'persona', 'pagamento', 'quote', 'verbale', 'carica', 'sport', 'struttura', 'memoria', 'polizza', 'posta', 'pif'];
 const MAX_LOGO = 2 * 1024 * 1024, MAX_TESTO = 2_000_000;
 const CAMPI = 'id, ambito, rif_id, nome, mime, byte, fonte, creato, testo IS NOT NULL AS letto';
 

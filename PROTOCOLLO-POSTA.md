@@ -5,7 +5,7 @@ Serve ad avere un'inbox unica: JazzAsso mostra anche i messaggi di JazzGrant, Ja
 ## Come si collega
 
 1. Nell'app che dà la posta (per esempio JazzGrant) l'amministratore crea una chiave per le app.
-2. In JazzAsso, Brain, «App Jazz collegate»: nome, indirizzo (https) e chiave.
+2. In JazzAsso, Memoria, «App Jazz collegate»: nome, indirizzo (https) e chiave.
 3. JazzAsso legge la posta ogni 5 minuti e con il pulsante «Aggiorna» della Posta.
 
 ## Cosa deve esporre l'app che dà la posta

@@ -12,8 +12,7 @@ import Quote from './moduli/Quote.jsx';
 import Organi from './moduli/Organi.jsx';
 import Volontari from './moduli/Volontari.jsx';
 import Sport from './moduli/Sport.jsx';
-import Brain from './moduli/Brain.jsx';
-import Pif from './moduli/Pif.jsx';
+import Memoria from './moduli/Memoria.jsx';
 import Ente, { NuovoEnte } from './moduli/Ente.jsx';
 import Impostazioni from './moduli/Impostazioni.jsx';
 import Stampa from './moduli/Stampa.jsx';
@@ -29,8 +28,7 @@ const SEZIONI = {
   organi: { a: '/organi', nome: 'Organi e verbali', C: Organi, i: 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5' },
   volontari: { a: '/volontari', nome: 'Volontari', C: Volontari, i: 'M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z' },
   sport: { a: '/sport', nome: 'Sport', C: Sport, i: 'M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v3M8 21h8M9 17h6v4H9z' },
-  brain: { a: '/brain', nome: 'Brain', C: Brain, i: 'M9 4a3 3 0 0 0-3 3a3 3 0 0 0-2 5a3 3 0 0 0 2 5a3 3 0 0 0 6 1V5a2 2 0 0 0-3-1zM15 4a3 3 0 0 1 3 3a3 3 0 0 1 2 5a3 3 0 0 1-2 5a3 3 0 0 1-6 1' },
-  pif: { a: '/pif', nome: 'PIF', C: Pif, i: 'M12 3l2 4 4.5.6-3.3 3.1.8 4.5L12 13l-4 2.2.8-4.5L5.5 7.6 10 7zM5 21h14' },
+  memoria: { a: '/memoria', nome: 'Memoria', C: Memoria, i: 'M9 4a3 3 0 0 0-3 3a3 3 0 0 0-2 5a3 3 0 0 0 2 5a3 3 0 0 0 6 1V5a2 2 0 0 0-3-1zM15 4a3 3 0 0 1 3 3a3 3 0 0 1 2 5a3 3 0 0 1-2 5a3 3 0 0 1-6 1' },
   ente: { a: '/ente', nome: 'Ente', C: Ente, i: 'M4 21V5l8-2v18M12 9h8v12M8 8v1M8 12v1M8 16v1M16 13v1M16 17v1M3 21h18' },
 };
 // L'ingranaggio, lo stesso di JazzGrant.

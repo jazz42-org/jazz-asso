@@ -281,7 +281,6 @@ assert.equal(col[0].url, 'https://grant.esempio.invalid'); assert.ok(!('chiave' 
 assert.equal((await chiama('GET', `${O}/pif`)).attivo, false);
 await chiama('PUT', `${O}/pif`, { attivo: true, oid: '1234' }, { atteso: 400 });
 await chiama('PUT', `${O}/pif`, { attivo: true, oid: 'e12345678', sito: 'https://esempio.it' });
-assert.ok((await chiama('GET', '/org')).find(o => o.slug === ente.slug).moduli.includes('pif'));
 const pif = await chiama('GET', `${O}/pif`);
 assert.match(pif.sezioni[0].testo, /OID: E12345678/);
 const pif2 = await chiama('PUT', `${O}/pif/presentazione?lingua=it`, { testo: 'Circolo finto di musica.', stato: 'rivista' });

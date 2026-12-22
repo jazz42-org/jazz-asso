@@ -142,8 +142,7 @@ test('strutture: fine accordo e ultimo giorno per la disdetta', () => {
   assert.ok(st.some(x => x.data === '2027-04-01' && x.chiave === 'struttura-1-2027-06-30-disdetta'));
 });
 test('moduli per tipo di ente', () => {
-  assert.deepEqual(moduli({ tipo: 'informale' }), ['scadenze', 'posta', 'rubrica', 'libro', 'quote', 'organi', 'brain', 'ente']);
-  assert.ok(moduli({ tipo: 'ets', opzioni: '{"pif":{"attivo":true}}' }).includes('pif') && !moduli({ tipo: 'ets', opzioni: 'rotto' }).includes('pif'));
+  assert.deepEqual(moduli({ tipo: 'informale' }), ['scadenze', 'posta', 'rubrica', 'libro', 'quote', 'organi', 'memoria', 'ente']);
   assert.ok(moduli({ tipo: 'ets_asd' }).includes('volontari') && moduli({ tipo: 'ets_asd' }).includes('sport'));
   assert.ok(!moduli({ tipo: 'asd' }).includes('volontari'));
 });

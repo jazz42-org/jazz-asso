@@ -174,3 +174,4 @@ img.spazio__logo { width: 32px; height: 32px; object-fit: contain; max-height: n
 .brain__documenti li { display: flex; gap: var(--space-sm); align-items: baseline; flex-wrap: wrap; }
 .pif__testa { display: flex; gap: var(--space-sm); align-items: center; justify-content: space-between; }
 .pif__sezione textarea { width: 100%; margin-top: var(--space-sm); font-family: inherit; }
+.pif__barra { margin: var(--space-sm) 0 var(--space-lg); flex-wrap: wrap; }

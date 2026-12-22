@@ -71,7 +71,7 @@ export async function invia(env, db, org, m) {
     // Risposta a un filo di un'app collegata: la manda l'app stessa (JazzGrant, JazzDonor), con i suoi canali.
     const [, cid, suo] = (filo || '').match(/^app:(\d+):(.+)$/) || [];
     const c = cid && await db.prepare('SELECT * FROM collegamenti WHERE id = ? AND org_id = ?').bind(Number(cid), org.id).first();
-    if (!c) throw new Errore("Questa app non riceve risposte da qui: collegala nel Brain, App Jazz collegate.", 409);
+    if (!c) throw new Errore("Questa app non riceve risposte da qui: collegala in Memoria, App Jazz collegate.", 409);
     let r; try { r = await chiamaApp(env, org.id, c, '/api/v1/posta/rispondi', { filo: suo, testo: m.testo, oggetto: m.oggetto }); } catch { throw new Errore(`${c.nome} non risponde: riprova tra poco.`, 502); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.id) throw new Errore(`${c.nome} non ha mandato la risposta: ${j.errore || r.status}.`, 502);

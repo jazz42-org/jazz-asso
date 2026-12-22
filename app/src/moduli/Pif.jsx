@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { usePercorso, impostaParametro } from '../router.jsx';
-import { useOrg, useIo, useDati, Stati, Testata, Campo, Errore, Invia, useModulo, usePuoScrivere } from '../ui.jsx';
+import { useOrg, useIo, useDati, Stati, Campo, Errore, Invia, useModulo, usePuoScrivere } from '../ui.jsx';
 
 const MANCA = '[TO COMPLETE]';
 const mancano = t => (t.match(/\[TO COMPLETE\]/g) || []).length;
@@ -65,13 +65,13 @@ export default function Pif() {
   const scarica = p => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`# PIF, ${org.nome}\n\n${testoIntero(p)}\n`], { type: 'text/markdown' })); a.download = `PIF-${org.slug}-${lingua}.md`; a.click(); URL.revokeObjectURL(a.href); };
   return (
     <>
-      <Testata titolo="PIF" sotto="Partner Information Form per i progetti europei. Non esiste un modello ufficiale: queste sono le sezioni più usate."
-        azioni={pif && <>
+      <p className="tabella__meta">Partner Information Form per i progetti europei. Non esiste un modello ufficiale: queste sono le sezioni più usate.</p>
+      {pif && <div className="azioni pif__barra">
           <div className="schede" role="tablist">{[['en', 'English'], ['it', 'Italiano']].map(([k, n]) => <button key={k} type="button" role="tab" aria-selected={lingua === k} className="scheda" onClick={() => impostaParametro('lingua', k === 'en' ? null : k)}>{n}</button>)}</div>
           <button type="button" className="btn" onClick={() => scarica(pif)}>Scarica</button>
           <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(testoIntero(pif))}>Copia</button>
           {puo && <button type="button" className="btn btn--primario" disabled={bozza.attesa} aria-busy={bozza.attesa} onClick={scriviBozza}>{bozza.attesa ? 'Scrivo…' : 'Bozza AI'}</button>}
-        </>} />
+        </div>}
       <Errore testo={bozza.errore} />
       <Stati stato={d}>{() => pif && <>
         {admin && <Dati base={base} dati={pif.dati} fatto={d.ricarica} />}
