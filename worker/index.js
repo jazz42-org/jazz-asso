@@ -5,6 +5,7 @@ import { MAX_FILE } from '../logica/testo.js';
 import './rotte/asso.js';
 import './rotte/base.js';
 import './rotte/file.js';
+import './rotte/connettori.js';
 
 // --- Smistamento ---
 async function api(req, env) {
@@ -23,6 +24,10 @@ async function api(req, env) {
     if (!byte.length) return json({ errore: 'Il file è vuoto.' }, 400);
     if (byte.length > MAX_FILE) return json({ errore: 'Il file supera i 20 MB.' }, 413);
     ctx.file = { byte, nome: decodeURIComponent(nome).replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200), mime: req.headers.get('content-type') || 'application/octet-stream' };
+  } else if (r.grezzo) {
+    // Webhook di Telegram e WhatsApp: il corpo serve intero per controllare la firma, la rotta lo verifica da sé.
+    ctx.grezzo = await req.text();
+    try { ctx.corpo = JSON.parse(ctx.grezzo || '{}'); } catch { ctx.corpo = {}; }
   } else if (req.method === 'POST' || req.method === 'PUT') { // DELETE da un altro sito richiede comunque il permesso CORS
     if (!(req.headers.get('content-type') || '').startsWith('application/json')) return json({ errore: 'Richiesta non valida.' }, 415);
     ctx.corpo = await req.json().catch(() => null);
@@ -58,7 +63,7 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     try { return await api(req, env); }
     catch (e) {
-      if (e instanceof Errore) return json({ errore: e.message }, e.stato);
+      if (e instanceof Errore || Number.isInteger(e.stato)) return json({ errore: e.message }, e.stato); // anche ai.js e segreti.js
       const m = String(e?.message || e);
       if (/verbale approvato/.test(m)) return json({ errore: m.match(/Il verbale approvato[^.]*\./)[0] }, 409);
       if (/FOREIGN KEY/.test(m)) return json({ errore: 'Non si può cancellare: è nel libro soci, nelle quote o nelle cariche.' }, 409);

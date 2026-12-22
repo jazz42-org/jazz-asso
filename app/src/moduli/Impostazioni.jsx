@@ -1,6 +1,7 @@
 // Impostazioni: Aspetto per tutti; accessi e chiavi delle altre app Jazz solo per l'amministratore.
 import { useState } from 'react';
 import { api } from '../api.js';
+import Connettori from './Connettori.jsx';
 import { useOrg, useDati, Stati, Testata, Campo, useModulo, Errore, Invia, useIo, dataBreve, applicaTema } from '../ui.jsx';
 
 const RUOLI = { admin: 'Amministratore', membro: 'Membro', lettore: 'Sola lettura' };
@@ -82,6 +83,6 @@ function Aspetto() {
 
 export default function Impostazioni() {
   const admin = useIo()?.ruolo === 'admin';
-  return (<><Testata titolo="Impostazioni" sotto={admin ? 'Aspetto, chi entra in JazzAsso e quali app leggono la rubrica.' : 'Aspetto di JazzAsso.'} />
-    <Aspetto />{admin && <><Utenti /><Chiavi /></>}</>);
+  return (<><Testata titolo="Impostazioni" sotto={admin ? 'Aspetto, connettori e AI, chi entra in JazzAsso e quali app leggono la rubrica.' : 'Aspetto di JazzAsso e connettori collegati.'} />
+    <Aspetto /><Connettori />{admin && <><Utenti /><Chiavi /></>}</>);
 }

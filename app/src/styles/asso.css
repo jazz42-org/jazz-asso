@@ -111,3 +111,15 @@ img.spazio__logo { width: 32px; height: 32px; object-fit: contain; max-height: n
 .calendario__voce--scaduta { background: #fbe2df; color: #9c2b20; }
 [data-tema="scuro"] .calendario__voce--scaduta { background: #57231e; color: #f4b2aa; }
 .calendario__voce:focus-visible { outline: 2px solid var(--blu-notte); }
+
+/* Connettori */
+.logo-canale { display: inline-flex; flex: none; width: 20px; height: 20px; vertical-align: middle; }
+.btn .logo-canale { margin-right: var(--space-2xs); }
+.connettori { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
+.connettore { border: 1px solid var(--filetto); border-radius: var(--r-sm); padding: var(--space-xs) var(--space-sm); display: grid; gap: var(--space-xs); }
+.connettore__testa, .connettore--azione { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
+.connettore--azione { grid-template-columns: none; }
+.connettore--azione .btn, .connettore__azioni { margin-left: auto; }
+.allegati__bottoni { display: inline-flex; gap: var(--space-2xs); }
+.bozza { white-space: pre-wrap; font: inherit; background: var(--blu-tinta); padding: var(--space-sm); border-radius: var(--r-sm); margin: 0; }
+.modulo h3 { margin: var(--space-sm) 0 0; font-size: var(--text-md, 1rem); }

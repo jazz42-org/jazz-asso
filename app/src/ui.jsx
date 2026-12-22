@@ -189,12 +189,22 @@ export function Allegati({ ambito, rif, titolo = 'Documenti', vuoto = 'Nessun do
     }
     setStato(''); d.ricarica();
   };
+  // Da Google Drive solo se l'ente ha collegato un account Google (Impostazioni, Connettori).
+  const conn = useDati(`/org/${org.slug}/connettori`, [org.slug]);
+  const conti = (conn.dati || []).filter(c => c.tipo.startsWith('google:')).map(c => c.email);
+  const daDrive = async () => {
+    const link = prompt('Link del file di Google Drive (Doc, Sheet, PDF, Word…)'); if (!link) return;
+    const conto = conti.length > 1 ? prompt(`Con quale account? ${conti.join(', ')}`, conti[0]) : conti[0]; if (!conto) return;
+    setErrore(''); setStato('Prendo il file da Google Drive…');
+    try { await api(`/org/${org.slug}/documenti/drive`, { metodo: 'POST', dati: { link, conto, ambito, rif } }); } catch (e) { setErrore(e.message); }
+    setStato(''); d.ricarica();
+  };
   const togli = async x => { if (!confirm(`Togliere «${x.nome}»?`)) return; await api(`/org/${org.slug}/documenti/${x.id}`, { metodo: 'DELETE' }); d.ricarica(); };
   const pieni = (d.dati || []).length;
   return (
     <div className="allegati">
       <div className="allegati__testa"><span className="campo__etichetta">{titolo}</span>
-        {puo && !(uno && pieni) && <label className="btn btn--piccolo">Carica<input type="file" hidden multiple={!uno} accept={ACCETTA} onChange={e => { carica([...e.target.files]); e.target.value = ''; }} /></label>}</div>
+        {puo && !(uno && pieni) && <span className="allegati__bottoni">{conti.length > 0 && <button type="button" className="btn btn--piccolo" onClick={daDrive}>Da Google Drive</button>}<label className="btn btn--piccolo">Carica<input type="file" hidden multiple={!uno} accept={ACCETTA} onChange={e => { carica([...e.target.files]); e.target.value = ''; }} /></label></span>}</div>
       {stato && <p className="tabella__meta" role="status">{stato}</p>}
       <Errore testo={errore} />
       {!pieni ? <p className="tabella__meta">{d.caricamento ? 'Carico…' : vuoto}</p> : (

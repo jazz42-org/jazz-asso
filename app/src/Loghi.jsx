@@ -1,0 +1,15 @@
+// Segni semplici dei canali, disegnati qui (niente file di terzi): servono a riconoscere la fonte a colpo d'occhio.
+const S = ({ children, titolo, ...p }) => <svg viewBox="0 0 24 24" width="20" height="20" role="img" aria-label={titolo} {...p}><title>{titolo}</title>{children}</svg>;
+
+export const LOGHI = {
+  gmail: <S titolo="Gmail"><rect x="2" y="5" width="20" height="14" rx="2" fill="#fff" stroke="#c5221f" strokeWidth="1.2" /><path d="M3 6.5l9 6.5 9-6.5" fill="none" stroke="#ea4335" strokeWidth="2.2" strokeLinejoin="round" /></S>,
+  google: <S titolo="Google"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#dadce0" /><path d="M17.6 12.2c0-.4 0-.8-.1-1.2H12v2.3h3.2a2.8 2.8 0 0 1-1.2 1.8v1.5h1.9c1.1-1 1.7-2.5 1.7-4.4z" fill="#4285f4" /><path d="M12 18c1.6 0 2.9-.5 3.9-1.4L14 15.1c-.5.4-1.2.6-2 .6-1.5 0-2.8-1-3.3-2.4H6.8v1.5A6 6 0 0 0 12 18z" fill="#34a853" /><path d="M8.7 13.3a3.6 3.6 0 0 1 0-2.6V9.2H6.8a6 6 0 0 0 0 5.6z" fill="#fbbc04" /><path d="M12 8.3c.9 0 1.6.3 2.2.9l1.7-1.7A6 6 0 0 0 6.8 9.2l1.9 1.5C9.2 9.3 10.5 8.3 12 8.3z" fill="#ea4335" /></S>,
+  drive: <S titolo="Google Drive"><path d="M8.5 3h7l6 10.5-3.5 6h-12L2.5 13.5z" fill="none" /><path d="M8.5 3l-6 10.5 3.5 6 6-10.5z" fill="#0f9d58" /><path d="M15.5 3h-7l6 10.5h7z" fill="#f4b400" /><path d="M21.5 13.5h-12L6 19.5h12z" fill="#4285f4" /></S>,
+  calendar: <S titolo="Google Calendar"><rect x="3" y="4" width="18" height="17" rx="2" fill="#fff" stroke="#4285f4" strokeWidth="1.4" /><rect x="3" y="4" width="18" height="4.5" rx="2" fill="#4285f4" /><text x="12" y="18" textAnchor="middle" fontSize="8" fontFamily="sans-serif" fontWeight="700" fill="#4285f4">31</text></S>,
+  whatsapp: <S titolo="WhatsApp"><path d="M12 2.5a9.5 9.5 0 0 0-8.2 14.3L2.5 21.5l4.8-1.3A9.5 9.5 0 1 0 12 2.5z" fill="#25d366" /><path d="M8.6 7.3c.2-.4.4-.4.7-.4h.5c.2 0 .4 0 .6.5l.8 1.9c.1.2.1.4 0 .6l-.6.8c-.1.2-.2.3 0 .6.6 1.1 1.6 2 2.7 2.6.3.2.5.1.6 0l.8-1c.2-.2.4-.2.6-.1l1.9.9c.2.1.4.2.4.4 0 .5-.2 1.4-1 1.8-.7.4-1.6.6-3.6-.3-2.2-1-3.8-3.3-4-3.6-.2-.3-.9-1.3-.9-2.4 0-1.1.5-1.7.5-2.3z" fill="#fff" /></S>,
+  telegram: <S titolo="Telegram"><circle cx="12" cy="12" r="10" fill="#2aabee" /><path d="M6.5 11.8l9.6-3.8c.5-.2.9.1.7.9l-1.6 7.7c-.1.6-.5.7-1 .4l-2.6-1.9-1.3 1.2c-.1.2-.3.3-.6.3l.2-2.7 4.8-4.4c.2-.2 0-.3-.3-.1l-6 3.8-2.5-.8c-.6-.2-.6-.6 0-.9z" fill="#fff" /></S>,
+  jazz: <S titolo="JazzAsso"><circle cx="12" cy="12" r="10" fill="#14213d" /><circle cx="12" cy="12" r="3.2" fill="none" stroke="#fff" strokeWidth="1.6" /><circle cx="12" cy="12" r="6.6" fill="none" stroke="#fff" strokeOpacity=".35" /></S>,
+  app: <S titolo="Altra app Jazz"><rect x="3" y="3" width="18" height="18" rx="4" fill="#3d5a99" /><path d="M8 8h8M8 12h8M8 16h5" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" /></S>,
+  ai: <S titolo="AI"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="#7c4dcc" /><path d="M18.5 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="#7c4dcc" /></S>,
+};
+export const Logo = ({ di }) => <span className="logo-canale">{LOGHI[di] || LOGHI.app}</span>;

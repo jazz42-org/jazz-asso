@@ -19,5 +19,6 @@ for (let i = 0; ; i++) {
   if (i > 60) { console.error('Il server non parte.'); fine(1); }
   await new Promise(r => setTimeout(r, 1000));
 }
-const prova = spawn(process.execPath, ['prove/api.mjs', `http://127.0.0.1:${porta}`], { stdio: 'inherit' });
+// La cartella del database serve alla prova per scrivere connettori finti (webhook con firma vera, senza Telegram e Meta).
+const prova = spawn(process.execPath, ['prove/api.mjs', `http://127.0.0.1:${porta}`, cartella], { stdio: 'inherit' });
 prova.on('exit', fine);

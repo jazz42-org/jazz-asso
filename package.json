@@ -9,7 +9,7 @@
     "db": "wrangler d1 migrations apply jazzasso --local",
     "build": "vite build",
     "dev": "vite build && wrangler d1 migrations apply jazzasso --local && wrangler dev",
-    "test": "node --test \"logica/**/*.test.js\"",
+    "test": "node --test \"logica/**/*.test.js\" \"worker/**/*.test.js\"",
     "prova": "node prove/tutto.mjs"
   },
   "dependencies": {

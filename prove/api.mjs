@@ -196,6 +196,42 @@ await chiama('POST', `${O}/calendario`, {});
 assert.equal((await fetch(linkIcs)).status, 404, 'rifare il link spegne il vecchio');
 passo('certificati per tipo, solleciti pronti, tessere e documenti in scadenza, calendario .ics con link segreto');
 
+// AI e connettori (senza chiavi vere: si prova quello che si può senza servizi esterni)
+assert.deepEqual(await chiama('GET', `${O}/connettori`), []);
+await chiama('PUT', `${O}/connettori/ai_altro`, { url: 'http://127.0.0.1:1', modello: 'x' }, { atteso: 400 });
+await chiama('PUT', `${O}/connettori/telegram`, { token: 'sbagliato' }, { atteso: 400 });
+await chiama('PUT', `${O}/connettori/whatsapp`, { token: 't', numero_id: 'abc', app_segreto: 's' }, { atteso: 400 });
+await chiama('PUT', `${O}/connettori/posta_piccione`, {}, { atteso: 400 });
+assert.deepEqual(await chiama('GET', `${O}/ai`), { scelto: 'auto', modelli: [] });
+await chiama('POST', `${O}/ai/bozza`, { richiesta: 'Avviso assemblea' }, { atteso: 503 });
+await chiama('POST', `${O}/google/collega`, {}, { atteso: 503 });
+await chiama('POST', '/webhook/telegram/1', {}, { atteso: 401, senzaCookie: true });
+await chiama('GET', '/webhook/whatsapp/1?hub.mode=subscribe&hub.verify_token=x&hub.challenge=1', undefined, { atteso: 403, senzaCookie: true });
+const CARTELLA = process.argv[3];
+if (CARTELLA) {
+  // Connettori finti scritti nel database di prova, cifrati con lo stesso SEGRETO del server (.dev.vars).
+  const { readFileSync } = await import('node:fs'), { execFileSync } = await import('node:child_process'), { cifra } = await import('../worker/segreti.js');
+  const env = { SEGRETO: readFileSync('.dev.vars', 'utf8').match(/SEGRETO=(\S+)/)[1] };
+  const tg = await cifra(env, { token: '1:finto', segreto: 'segreto-telegram-finto' }, 'org:1:telegram');
+  const wa = await cifra(env, { token: 'finto', numero_id: '1', app_segreto: 'app-finta', verifica: 'verifica-finta' }, 'org:1:whatsapp');
+  const sql = `INSERT INTO connettori (org_id, tipo, dati, pubblico) VALUES (1, 'telegram', '${tg}', '{"bot":"@finto_bot"}'), (1, 'whatsapp', '${wa}', '{"numero":"+39 000"}')`;
+  execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'jazzasso', '--local', '--persist-to', CARTELLA, '--command', sql], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
+  const webhook = (percorso, corpo, headers) => fetch(BASE + '/api' + percorso, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: corpo });
+  const msgTg = JSON.stringify({ message: { message_id: 7, date: 1797930000, chat: { id: 555 }, from: { first_name: 'Dario', last_name: 'Finto' }, text: 'Ciao, quando è la prossima assemblea?' } });
+  assert.equal((await webhook('/webhook/telegram/1', msgTg, { 'x-telegram-bot-api-secret-token': 'sbagliato' })).status, 401);
+  assert.equal((await webhook('/webhook/telegram/1', msgTg, { 'x-telegram-bot-api-secret-token': 'segreto-telegram-finto' })).status, 200);
+  assert.equal((await webhook('/webhook/telegram/1', msgTg, { 'x-telegram-bot-api-secret-token': 'segreto-telegram-finto' })).status, 200, 'lo stesso messaggio due volte non si duplica');
+  const v = await fetch(BASE + '/api/webhook/whatsapp/1?hub.mode=subscribe&hub.verify_token=verifica-finta&hub.challenge=42');
+  assert.equal(await v.text(), '42');
+  const { createHmac } = await import('node:crypto');
+  const msgWa = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: '393330000000', profile: { name: 'Carla' } }], messages: [{ id: 'wamid.finto', from: '393330000000', timestamp: '1797930000', type: 'text', text: { body: 'Hola, ¿puedo inscribirme?' } }] } }] }] });
+  assert.equal((await webhook('/webhook/whatsapp/1', msgWa, { 'x-hub-signature-256': 'sha256=' + 'a'.repeat(64) })).status, 401);
+  assert.equal((await webhook('/webhook/whatsapp/1', msgWa, { 'x-hub-signature-256': 'sha256=' + createHmac('sha256', 'app-finta').update(msgWa).digest('hex') })).status, 200);
+  const conn = await chiama('GET', `${O}/connettori`);
+  assert.deepEqual(conn.map(c => c.tipo), ['telegram', 'whatsapp']); assert.ok(!JSON.stringify(conn).includes('app-finta'), 'i segreti non escono');
+}
+passo('AI e connettori: chiavi controllate, AI spenta senza chiavi, webhook Telegram e WhatsApp con firma, segreti mai mostrati');
+
 await chiama('POST', '/auth/esci', {});
 await chiama('GET', '/org', undefined, { atteso: 401 });
 passo('uscita');
