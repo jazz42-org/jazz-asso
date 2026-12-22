@@ -1,7 +1,7 @@
 // Inbox condivisa: Gmail (più account), Telegram, WhatsApp, note interne Jazz e messaggi delle altre app Jazz, in un solo posto.
 import { Errore, testo, scelta, id, rotta } from '../http.js';
 import { sincronizzaApp, chiamaApp } from './brain.js';
-import { costruisciEmail, leggiGmail, leggiOutlook, rispondereDaSoli, b64url } from '../../logica/posta.js';
+import { costruisciEmail, leggiGmail, leggiOutlook, rispondereDaSoli, b64url, escluso, valoreEscluso, cartellaDi } from '../../logica/posta.js';
 import { leggiConnettore, tokenGoogle, tokenOutlook, chiediAi, salvaMessaggio } from './connettori.js';
 import { nomeCompleto } from './asso.js';
 
@@ -77,21 +77,38 @@ export async function invia(env, db, org, m) {
     if (!r.ok || !j.id) throw new Errore(`${c.nome} non ha mandato la risposta: ${j.errore || r.status}.`, 502);
     esterno = `${c.id}:${j.id}`; m.conto = c.nome;
   } else if (m.canale !== 'jazz') throw new Errore('Da qui non si scrive su questo canale.');
-  // Le note interne (canale jazz) restano nel filo: le vede solo la squadra.
+  // Le note interne (canale jazz) restano nel filo: le vede solo la squadra. Una risposta vera chiude la bozza e riporta il filo in "Risposte".
+  if (m.canale !== 'jazz' && filo) await db.prepare('DELETE FROM fili WHERE org_id = ? AND filo = ?').bind(org.id, filo).run();
   return salvaMessaggio(db, org.id, { canale: m.canale, conto: m.conto || '', filo: filo || `jazz:${crypto.randomUUID()}`, esterno_id: esterno, verso: 'esce', a: m.a, oggetto: m.oggetto, testo: m.testo,
     stato: 'inviato', utente_id: m.utente_id, allegati: (m.allegati || []).map(Number) });
 }
 
-// Dopo un messaggio che entra: risposta automatica se c'è, e se è il primo del filo.
+const opzioni = org => JSON.parse(org.opzioni || '{}');
+const segna = (db, orgId, filo, campi) => db.prepare(`INSERT INTO fili (org_id, filo, cartella, motivo, controllata) VALUES (?1, ?2, ?3, ?4, ?5)
+  ON CONFLICT (org_id, filo) DO UPDATE SET cartella = ?3, motivo = ?4, controllata = ?5, modificato = datetime('now')`).bind(orgId, filo, campi.cartella ?? null, campi.motivo ?? null, campi.controllata ? 1 : 0).run();
+
+// Dopo un messaggio che entra, come in JazzGrant: mittenti esclusi tra le Scartate, notifiche e newsletter in "Altra corrispondenza",
+// il resto in "Da rispondere" (la bozza vecchia non vale più). Risposta automatica una volta a settimana alla stessa persona.
 export async function dopoArrivo(env, db, org, mid, { automatico = false } = {}) {
   if (!mid) return;
   const m = await db.prepare('SELECT * FROM messaggi WHERE id = ?').bind(mid).first();
-  const { n } = await db.prepare('SELECT count(*) AS n FROM messaggi WHERE org_id = ? AND filo = ?').bind(org.id, m.filo).first();
+  const esclusi = (await db.prepare('SELECT tipo, valore FROM esclusi WHERE org_id = ?').bind(org.id).all()).results;
+  const motivo = escluso(m, esclusi);
+  if (motivo) return segna(db, org.id, m.filo, { cartella: 'scartate', motivo });
+  await db.prepare('UPDATE fili SET bozza = NULL, bozza_it = NULL, bozza_lingua = NULL, bozza_allegati = ? WHERE org_id = ? AND filo = ?').bind('[]', org.id, m.filo).run();
+  if (automatico) return segna(db, org.id, m.filo, { cartella: 'altra' });
+  await segna(db, org.id, m.filo, {});
+  const auto = opzioni(org).auto;
+  if (!auto?.attiva || !auto.it) return;
   const nostri = (await db.prepare("SELECT pubblico FROM connettori WHERE org_id = ? AND (tipo LIKE 'google:%' OR tipo LIKE 'outlook:%')").bind(org.id).all()).results.map(r => JSON.parse(r.pubblico).email);
-  if (!rispondereDaSoli({ primoDelFilo: n === 1, automatico, da: m.da, nostri })) return;
-  const auto = (await db.prepare('SELECT testo, canali FROM risposte_tipo WHERE org_id = ? AND automatica = 1').bind(org.id).all()).results.find(r => JSON.parse(r.canali).includes(m.canale));
-  if (!auto) return;
-  await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: m.oggetto && `Re: ${m.oggetto.replace(/^re:\s*/i, '')}`, testo: auto.testo, filo: m.filo }).catch(e => console.error('[risposta automatica]', e.message));
+  if (!rispondereDaSoli({ primoDelFilo: true, automatico, da: m.da, nostri })) return;
+  const recente = await db.prepare("SELECT 1 FROM messaggi WHERE org_id = ? AND verso = 'esce' AND a = ? AND automatico = 1 AND data > datetime('now', '-7 days')").bind(org.id, m.da).first();
+  if (recente) return;
+  // shortcut: la lingua si conosce solo dopo la traduzione; finché manca, il testo per le altre lingue va sotto quello italiano.
+  const testoAuto = auto.altre ? `${auto.it}\n\n---\n\n${auto.altre}` : auto.it;
+  const id = await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: m.oggetto && `Re: ${m.oggetto.replace(/^re:\s*/i, '')}`, testo: testoAuto, filo: m.filo }).catch(e => console.error('[risposta automatica]', e.message));
+  // segnata automatica: non conta come risposta, il filo resta "Da rispondere"
+  if (id) await db.prepare('UPDATE messaggi SET automatico = 1 WHERE id = ?').bind(id).run();
 }
 
 // Gmail: gli ultimi messaggi in arrivo, senza doppioni. Gira ogni 5 minuti (Cron) e quando qualcuno preme «Aggiorna».
@@ -133,33 +150,100 @@ export async function sincronizzaTutto(env) {
 }
 
 // --- Rotte ---
-// I fili: l'ultimo messaggio di ognuno, quanti da leggere, da quale canale e account.
-rotta('GET', '/api/org/:slug/posta', 'org', async ({ db, org, url }) => {
-  const canale = url.searchParams.get('canale'), conto = url.searchParams.get('conto'), q = url.searchParams.get('q'), archivio = url.searchParams.get('archivio') === '1';
-  // Canale e account del filo li dà il primo messaggio che non è una nota interna: una nota in fondo non cambia la fonte.
-  const { results } = await db.prepare(`SELECT m.*, f.n, f.da_leggere, f.fonte, f.conto_filo, ${nomeCompleto} AS persona FROM messaggi m
-    JOIN (SELECT filo, max(id) AS ultimo, count(*) AS n, sum(letto = 0 AND verso = 'entra') AS da_leggere, max(stato = 'archiviato') AS archiviato,
-      coalesce(min(CASE WHEN canale != 'jazz' THEN canale END), 'jazz') AS fonte, coalesce(max(CASE WHEN canale != 'jazz' THEN conto END), '') AS conto_filo, max(persona_id) AS pid
-      FROM messaggi WHERE org_id = ?1 GROUP BY filo) f ON f.ultimo = m.id
+// Le conversazioni, come le email in JazzGrant: cartella, fonte, casella, ultimo messaggio, bozza pronta, note, lingua.
+// La cartella "Da rispondere" o "Risposte" si calcola dall'ultimo messaggio vero (non note interne, non risposte automatiche).
+rotta('GET', '/api/org/:slug/posta', 'org', async ({ env, db, org }) => {
+  const { results } = await db.prepare(`SELECT m.filo, m.data, m.testo, f.fonte, f.conto_filo, f.n, f.note, f.da_leggere, f.con_file, f.oggetto, f.da, f.da_nome, f.lingua, f.verso, f.auto_il,
+      x.cartella, x.motivo, x.controllata, x.bozza IS NOT NULL AS bozza, ${nomeCompleto} AS persona
+    FROM (SELECT filo, max(CASE WHEN canale != 'jazz' THEN id END) AS ultimo, count(*) AS n, sum(canale = 'jazz') AS note, sum(letto = 0 AND verso = 'entra') AS da_leggere,
+        max(allegati != '[]') AS con_file, coalesce(min(CASE WHEN canale != 'jazz' THEN canale END), 'jazz') AS fonte, coalesce(max(CASE WHEN canale != 'jazz' THEN conto END), '') AS conto_filo,
+        max(persona_id) AS pid, max(CASE WHEN automatico = 1 AND verso = 'esce' THEN data END) AS auto_il,
+        (SELECT oggetto FROM messaggi o WHERE o.org_id = ?1 AND o.filo = g.filo AND oggetto IS NOT NULL ORDER BY data LIMIT 1) AS oggetto,
+        (SELECT da FROM messaggi o WHERE o.org_id = ?1 AND o.filo = g.filo AND verso = 'entra' ORDER BY data DESC LIMIT 1) AS da,
+        (SELECT coalesce(da_nome, da) FROM messaggi o WHERE o.org_id = ?1 AND o.filo = g.filo AND verso = 'entra' ORDER BY data DESC LIMIT 1) AS da_nome,
+        (SELECT lingua FROM messaggi o WHERE o.org_id = ?1 AND o.filo = g.filo AND verso = 'entra' AND lingua IS NOT NULL ORDER BY data DESC LIMIT 1) AS lingua,
+        (SELECT verso FROM messaggi o WHERE o.org_id = ?1 AND o.filo = g.filo AND canale != 'jazz' AND automatico = 0 ORDER BY data DESC, id DESC LIMIT 1) AS verso
+      FROM messaggi g WHERE org_id = ?1 GROUP BY filo) f
+    JOIN messaggi m ON m.id = f.ultimo
+    LEFT JOIN fili x ON x.org_id = ?1 AND x.filo = f.filo
     LEFT JOIN persone p ON p.id = f.pid
-    WHERE (?2 IS NULL OR f.fonte = ?2) AND (?3 IS NULL OR f.conto_filo = ?3) AND f.archiviato = ?4
-      AND (?5 IS NULL OR m.filo IN (SELECT filo FROM messaggi WHERE org_id = ?1 AND lower(coalesce(da_nome, '') || ' ' || coalesce(da, '') || ' ' || coalesce(oggetto, '') || ' ' || testo) LIKE '%' || lower(?5) || '%'))
-    ORDER BY m.data DESC LIMIT 200`).bind(org.id, canale || null, conto || null, archivio ? 1 : 0, q || null).all();
-  const conti = (await db.prepare("SELECT canale, conto, count(*) AS n FROM messaggi WHERE org_id = ? AND canale != 'jazz' GROUP BY canale, conto").bind(org.id).all()).results;
-  return { fili: results.map(m => ({ ...m, allegati: JSON.parse(m.allegati) })), conti };
+    ORDER BY m.data DESC LIMIT 500`).bind(org.id).all();
+  const conti = [...new Set(results.filter(r => r.fonte !== 'app').map(r => `${r.fonte}|${r.conto_filo}`))].map(k => { const [fonte, conto] = k.split('|'); return { fonte, conto }; });
+  const ai = !!(await db.prepare("SELECT 1 FROM connettori WHERE org_id = ? AND tipo LIKE 'ai_%'").bind(org.id).first());
+  return { ai, conti, fili: results.map(r => ({ ...r, cartella: r.fonte === 'app' ? 'jazz' : cartellaDi(r.cartella, r.verso), testo: r.testo.slice(0, 240), bozza: !!r.bozza, con_file: !!r.con_file, controllata: !!r.controllata })) };
 });
 rotta('GET', '/api/org/:slug/posta/filo/:f', 'org', async ({ db, org, p }) => {
   const filo = decodeURIComponent(p.f);
   const { results } = await db.prepare(`SELECT m.*, u.nome AS autore FROM messaggi m LEFT JOIN utenti u ON u.id = m.utente_id WHERE m.org_id = ? AND m.filo = ? ORDER BY m.data, m.id`).bind(org.id, filo).all();
   if (!results.length) throw new Errore('Conversazione non trovata.', 404);
   await db.prepare("UPDATE messaggi SET letto = 1 WHERE org_id = ? AND filo = ? AND letto = 0").bind(org.id, filo).run();
-  const persona = results.find(m => m.persona_id)?.persona_id;
-  return { messaggi: results.map(m => ({ ...m, allegati: JSON.parse(m.allegati) })), persona: persona ? await db.prepare(`SELECT p.id, ${nomeCompleto} AS nome, p.email, p.telefono FROM persone p WHERE p.id = ?`).bind(persona).first() : null };
+  const persona = results.find(m => m.persona_id)?.persona_id, x = await db.prepare('SELECT * FROM fili WHERE org_id = ? AND filo = ?').bind(org.id, filo).first();
+  const ultimoVero = [...results].reverse().find(m => m.canale !== 'jazz' && !m.automatico);
+  return { filo, messaggi: results.map(m => ({ ...m, allegati: JSON.parse(m.allegati) })), cartella: results.some(m => m.canale === 'app') ? 'jazz' : cartellaDi(x?.cartella, ultimoVero?.verso),
+    motivo: x?.motivo || null, controllata: !!x?.controllata, bozza: x?.bozza || '', bozza_it: x?.bozza_it || null, bozza_lingua: x?.bozza_lingua || null, bozza_allegati: JSON.parse(x?.bozza_allegati || '[]'),
+    persona: persona ? await db.prepare(`SELECT p.id, ${nomeCompleto} AS nome, p.email, p.telefono FROM persone p WHERE p.id = ?`).bind(persona).first() : null };
 });
-rotta('POST', '/api/org/:slug/posta/filo/:f/archivia', 'scrive', async ({ db, org, p, corpo }) => {
-  await db.prepare(`UPDATE messaggi SET stato = CASE WHEN ?3 THEN 'archiviato' WHEN verso = 'entra' THEN 'ricevuto' ELSE 'inviato' END WHERE org_id = ?1 AND filo = ?2 AND stato IN ('ricevuto', 'inviato', 'archiviato')`)
-    .bind(org.id, decodeURIComponent(p.f), corpo.no ? 0 : 1).run();
+// Salva la bozza senza mandarla.
+rotta('PUT', '/api/org/:slug/posta/filo/:f', 'scrive', async ({ db, org, p, corpo }) => {
+  const filo = decodeURIComponent(p.f), b = testo(corpo.bozza, 'bozza', { max: 50_000 }) || null;
+  if (!await db.prepare('SELECT 1 FROM messaggi WHERE org_id = ? AND filo = ?').bind(org.id, filo).first()) throw new Errore('Conversazione non trovata.', 404);
+  await db.prepare(`INSERT INTO fili (org_id, filo, bozza, bozza_allegati) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (org_id, filo) DO UPDATE SET bozza = ?3, bozza_allegati = ?4, modificato = datetime('now')`)
+    .bind(org.id, filo, b, JSON.stringify((Array.isArray(corpo.allegati) ? corpo.allegati : []).map(Number).filter(Number.isInteger))).run();
   return { ok: true };
+});
+// Azioni su una o più conversazioni, come "/posta/blocco" di JazzGrant.
+const AZIONI = ['archivia', 'ripristina', 'scarta', 'conferma', 'entra', 'risposto', 'blocca', 'elimina'];
+rotta('POST', '/api/org/:slug/posta/blocco', 'scrive', async ({ db, org, corpo }) => {
+  const azione = scelta(corpo.azione, AZIONI, 'Azione'), fili = (Array.isArray(corpo.fili) ? corpo.fili : []).map(x => testo(x, 'conversazione', { max: 200 })).filter(Boolean);
+  if (!fili.length || fili.length > 500) throw new Errore('Scegli da 1 a 500 conversazioni.');
+  for (const filo of fili) {
+    const da = (await db.prepare("SELECT da FROM messaggi WHERE org_id = ? AND filo = ? AND verso = 'entra' AND da IS NOT NULL ORDER BY data DESC LIMIT 1").bind(org.id, filo).first())?.da?.toLowerCase();
+    if (azione === 'archivia') await segna(db, org.id, filo, { cartella: 'archiviate' });
+    else if (azione === 'risposto') await segna(db, org.id, filo, { cartella: 'risposte' });
+    else if (azione === 'scarta') await segna(db, org.id, filo, { cartella: 'scartate', motivo: 'mano' });
+    else if (azione === 'conferma') await db.prepare("UPDATE fili SET controllata = 1 WHERE org_id = ? AND filo = ? AND cartella = 'scartate'").bind(org.id, filo).run();
+    else if (azione === 'ripristina') await segna(db, org.id, filo, {});
+    else if (azione === 'elimina') { await db.prepare('DELETE FROM messaggi WHERE org_id = ? AND filo = ?').bind(org.id, filo).run(); await db.prepare('DELETE FROM fili WHERE org_id = ? AND filo = ?').bind(org.id, filo).run(); }
+    else if (azione === 'entra') {
+      await segna(db, org.id, filo, {});
+      // chi non andava scartato da ora entra sempre
+      if (da?.includes('@')) { await db.prepare("DELETE FROM esclusi WHERE org_id = ? AND tipo = 'blocca' AND valore = ?").bind(org.id, da).run(); await db.prepare("INSERT OR IGNORE INTO esclusi (org_id, tipo, valore) VALUES (?, 'ammetti', ?)").bind(org.id, da).run(); }
+    } else if (azione === 'blocca') {
+      await segna(db, org.id, filo, { cartella: 'scartate', motivo: 'mittente' });
+      if (da?.includes('@')) { await db.prepare("INSERT OR IGNORE INTO esclusi (org_id, tipo, valore) VALUES (?, 'blocca', ?)").bind(org.id, da).run(); await db.prepare("DELETE FROM esclusi WHERE org_id = ? AND tipo = 'ammetti' AND valore = ?").bind(org.id, da).run(); }
+    }
+  }
+  return { ok: true };
+});
+// Mittenti esclusi e ammessi.
+const esclusiDi = async (db, orgId) => { const r = (await db.prepare('SELECT tipo, valore FROM esclusi WHERE org_id = ? ORDER BY valore').bind(orgId).all()).results;
+  return { bloccati: r.filter(x => x.tipo === 'blocca').map(x => x.valore), ammessi: r.filter(x => x.tipo === 'ammetti').map(x => x.valore) }; };
+rotta('GET', '/api/org/:slug/posta/filtri', 'org', ({ db, org }) => esclusiDi(db, org.id));
+rotta('POST', '/api/org/:slug/posta/filtri', 'scrive', async ({ db, org, corpo }) => {
+  const tipo = scelta(corpo.tipo, ['blocca', 'ammetti'], 'Tipo'), valore = valoreEscluso(corpo.valore);
+  if (!valore) throw new Errore('Scrivi un indirizzo, un dominio o una parola (da 2 a 200 caratteri).');
+  if (corpo.togli) { await db.prepare('DELETE FROM esclusi WHERE org_id = ? AND tipo = ? AND valore = ?').bind(org.id, tipo, valore).run(); return { scartate: 0 }; }
+  await db.prepare('INSERT OR IGNORE INTO esclusi (org_id, tipo, valore) VALUES (?, ?, ?)').bind(org.id, tipo, valore).run();
+  let scartate = 0;
+  if (tipo === 'blocca') {
+    const regole = (await db.prepare('SELECT tipo, valore FROM esclusi WHERE org_id = ?').bind(org.id).all()).results;
+    const { results } = await db.prepare("SELECT filo, da, oggetto FROM messaggi WHERE org_id = ? AND verso = 'entra' GROUP BY filo").bind(org.id).all();
+    for (const m of results) { const motivo = escluso(m, regole); if (motivo) { await segna(db, org.id, m.filo, { cartella: 'scartate', motivo }); scartate++; } }
+  }
+  return { scartate };
+});
+// Lingue di risposta e risposta automatica dell'ente.
+rotta('GET', '/api/org/:slug/posta/impostazioni', 'org', async ({ org }) => { const o = opzioni(org); return { lingue: o.lingue_posta || ['it'], auto: o.auto || { attiva: false, it: '', altre: '' } }; });
+rotta('PUT', '/api/org/:slug/posta/impostazioni', 'scrive', async ({ db, org, corpo }) => {
+  const o = opzioni(org);
+  if (corpo.lingue) {
+    const l = [...new Set((Array.isArray(corpo.lingue) ? corpo.lingue : []).map(x => String(x).toLowerCase()))];
+    if (!l.length || l.length > 20 || !l.every(x => /^[a-z]{2,3}$/.test(x))) throw new Errore('Lingue non valide.');
+    o.lingue_posta = l;
+  }
+  if (corpo.auto) o.auto = { attiva: !!corpo.auto.attiva, it: testo(corpo.auto.it, 'testo in italiano', { max: 3000, obbligatorio: !!corpo.auto.attiva }) || '', altre: testo(corpo.auto.altre, 'testo per le altre lingue', { max: 3000 }) || '' };
+  await db.prepare('UPDATE organizzazioni SET opzioni = ? WHERE id = ?').bind(JSON.stringify(o), org.id).run();
+  return { lingue: o.lingue_posta || ['it'], auto: o.auto || { attiva: false, it: '', altre: '' } };
 });
 rotta('POST', '/api/org/:slug/posta/invia', 'scrive', async ({ env, db, org, corpo, utente }) => {
   const canale = scelta(corpo.canale, ['gmail', 'outlook', 'telegram', 'whatsapp', 'jazz', 'app'], 'Canale');
@@ -202,23 +286,27 @@ rotta('POST', '/api/org/:slug/posta/:mid/traduci', 'org', async ({ env, db, org,
   await db.prepare('UPDATE messaggi SET lingua = ?, traduzione = ? WHERE id = ?').bind(lingua, traduzione, m.id).run();
   return { lingua, nome_lingua: r.nome_lingua, traduzione };
 });
-rotta('POST', '/api/org/:slug/posta/:mid/bozza', 'scrive', async ({ env, db, org, p, corpo }) => {
-  const m = await db.prepare('SELECT * FROM messaggi WHERE id = ? AND org_id = ?').bind(id(p.mid), org.id).first();
-  if (!m) throw new Errore('Messaggio non trovato.', 404);
+rotta('POST', '/api/org/:slug/posta/filo/:f/bozza', 'scrive', async ({ env, db, org, p, corpo }) => {
+  const m = await db.prepare("SELECT * FROM messaggi WHERE org_id = ? AND filo = ? AND verso = 'entra' ORDER BY data DESC LIMIT 1").bind(org.id, decodeURIComponent(p.f)).first();
+  if (!m) throw new Errore('In questa conversazione non c\'è un messaggio a cui rispondere.', 404);
+  const lingue = opzioni(org).lingue_posta || ['it'];
   const filo = (await db.prepare('SELECT verso, da_nome, testo FROM messaggi WHERE org_id = ? AND filo = ? AND canale != ? ORDER BY data DESC LIMIT 6').bind(org.id, m.filo, 'jazz').all()).results.reverse();
   const docs = (await db.prepare("SELECT id, nome, ambito FROM documenti WHERE org_id = ? AND ambito IN ('ente', 'statuto', 'quote', 'verbale') ORDER BY creato DESC LIMIT 40").bind(org.id).all()).results;
   const statuto = (await db.prepare("SELECT testo FROM documenti WHERE org_id = ? AND ambito = 'statuto' AND testo IS NOT NULL ORDER BY creato DESC LIMIT 1").bind(org.id).first())?.testo;
   const tipo = (await db.prepare('SELECT nome, testo FROM risposte_tipo WHERE org_id = ? LIMIT 20').bind(org.id).all()).results;
-  const sistema = `Sei la segreteria di ${org.nome}, un'associazione italiana. Scrivi la risposta all'ultimo messaggio ricevuto, nella STESSA LINGUA di chi scrive (francese, spagnolo, arabo, inglese o altra).
+  const sistema = `Sei la segreteria di ${org.nome}, un'associazione italiana. Scrivi la risposta all'ultimo messaggio ricevuto: nella lingua di chi scrive se è tra queste: ${lingue.join(', ')}; altrimenti in ${lingue[0]}.
 Tono cordiale e breve. Usa solo fatti presenti nei dati qui sotto: se manca un'informazione scrivi [da completare] e non inventarla. Se un documento dell'elenco serve a chi scrive, mettine l'id tra gli allegati.
 Rispondi solo con JSON: {"lingua": "codice ISO 639-1", "testo": "la risposta", "testo_it": "la stessa risposta in italiano, vuoto se è già italiano", "allegati": [id dei documenti]}.`;
   const dati = [`Conversazione (dal più vecchio):\n${filo.map(x => `${x.verso === 'entra' ? (x.da_nome || 'Lui/lei') : org.nome}: ${x.testo.slice(0, 4000)}`).join('\n---\n')}`,
     docs.length ? `Documenti che si possono allegare:\n${docs.map(d => `${d.id}: ${d.nome} (${d.ambito})`).join('\n')}` : '',
     tipo.length ? `Risposte tipo dell'associazione:\n${tipo.map(t => `${t.nome}: ${t.testo}`).join('\n')}` : '',
-    statuto ? `Estratto dello statuto:\n${statuto.slice(0, 6000)}` : '', corpo.istruzioni ? `Indicazioni di chi risponde: ${String(corpo.istruzioni).slice(0, 2000)}` : ''].filter(Boolean).join('\n\n');
+    statuto ? `Estratto dello statuto:\n${statuto.slice(0, 6000)}` : '', corpo.attuale ? `Bozza attuale, da riscrivere:\n${String(corpo.attuale).slice(0, 8000)}` : '', corpo.istruzioni ? `Indicazioni di chi risponde: ${String(corpo.istruzioni).slice(0, 2000)}` : ''].filter(Boolean).join('\n\n');
   const r = await chiediAi(env, db, org, { sistema, testo: dati }), j = jsonDa(r.testo);
   const validi = new Set(docs.map(d => d.id));
-  return { lingua: j.lingua, testo: String(j.testo || ''), testo_it: j.testo_it || null, allegati: (j.allegati || []).map(Number).filter(x => validi.has(x)), modello: r.modello };
+  const b = { lingua: String(j.lingua || '').slice(0, 5) || null, testo: String(j.testo || '').slice(0, 50_000), testo_it: j.testo_it ? String(j.testo_it).slice(0, 50_000) : null, allegati: (j.allegati || []).map(Number).filter(x => validi.has(x)) };
+  await db.prepare(`INSERT INTO fili (org_id, filo, bozza, bozza_it, bozza_lingua, bozza_allegati) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    ON CONFLICT (org_id, filo) DO UPDATE SET bozza = ?3, bozza_it = ?4, bozza_lingua = ?5, bozza_allegati = ?6, modificato = datetime('now')`).bind(org.id, m.filo, b.testo, b.testo_it, b.lingua, JSON.stringify(b.allegati)).run();
+  return { ...b, modello: r.modello };
 });
 
 // --- Risposte tipo, anche automatiche ---

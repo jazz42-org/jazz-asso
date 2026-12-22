@@ -38,3 +38,16 @@ test('lettura di un messaggio Outlook', () => {
   assert.equal(o.filo, 'outlook:conv1'); assert.equal(o.da, 'lucia@ejemplo.es'); assert.equal(o.da_nome, 'Lucía Falsa');
   assert.equal(o.testo, 'Hola, ¿cuándo empieza el curso?'); assert.equal(o.data, '2026-12-22 10:00:00'); assert.equal(o.automatico, true);
 });
+
+test('inbox: mittenti esclusi e cartelle come JazzGrant', async () => {
+  const { escluso, valoreEscluso, cartellaDi } = await import('./posta.js');
+  const es = [{ tipo: 'blocca', valore: 'promo.example' }, { tipo: 'blocca', valore: 'x@spam.it' }, { tipo: 'blocca', valore: 'offerta' }, { tipo: 'ammetti', valore: 'amico@promo.example' }];
+  assert.equal(escluso({ da: 'news@promo.example' }, es), 'mittente');
+  assert.equal(escluso({ da: 'a@mail.promo.example' }, es), 'mittente');
+  assert.equal(escluso({ da: 'amico@promo.example' }, es), null, 'gli ammessi entrano sempre');
+  assert.equal(escluso({ da: 'X@Spam.it' }, es), 'mittente');
+  assert.equal(escluso({ da: 'p@ok.it', oggetto: 'Grande OFFERTA' }, es), 'parola');
+  assert.equal(escluso({ da: 'p@ok.it', oggetto: 'Iscrizione' }, es), null);
+  assert.equal(valoreEscluso(' Esempio.IT '), 'esempio.it'); assert.equal(valoreEscluso('a'), null); assert.equal(valoreEscluso('<x>'), null);
+  assert.equal(cartellaDi(null, 'esce'), 'risposte'); assert.equal(cartellaDi(null, 'entra'), 'rispondere'); assert.equal(cartellaDi('archiviate', 'entra'), 'archiviate');
+});

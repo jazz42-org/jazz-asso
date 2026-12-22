@@ -1,226 +1,322 @@
-// Posta: l'inbox condivisa dell'associazione. Gmail e Outlook (più account), WhatsApp, Telegram, note interne e messaggi delle altre app Jazz.
-// Ogni fonte ha il suo logo; la traduzione sta accanto all'originale; la bozza AI è nella lingua di chi scrive, con gli allegati giusti.
+// Inbox come in JazzGrant: cartelle a sinistra (Da rispondere, Altra corrispondenza, Risposte, Scartate, Archiviate, Messaggi di Jazz),
+// caselle, risposte tipo, lingue, risposta automatica, mittenti esclusi. Le risposte partono solo con "Approva e invia".
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Link, usePercorso, impostaParametro } from '../router.jsx';
-import { useOrg, useDati, Stati, Testata, Scrive, Campo, Finestra, Errore, Allegati, usePuoScrivere, dataBreve, oggiISO } from '../ui.jsx';
+import { Link, usePercorso, vai } from '../router.jsx';
+import { useOrg, useDati, Stati, Testata, Campo, Finestra, Errore, usePuoScrivere, dataBreve, oggiISO } from '../ui.jsx';
 import { Logo } from '../Loghi.jsx';
+import { ScegliDocumenti, NuovoMessaggio, Comunicazione } from './PostaScrivi.jsx';
+import '../styles/inbox.css';
 
-const FONTI = [['', 'Tutto'], ['gmail', 'Gmail'], ['outlook', 'Outlook'], ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram'], ['jazz', 'Note interne'], ['app', 'App Jazz']];
 const EMAIL = ['gmail', 'outlook'];
-const LINGUE = { es: 'spagnolo', fr: 'francese', en: 'inglese', ar: 'arabo', de: 'tedesco', pt: 'portoghese', ro: 'rumeno', uk: 'ucraino', ru: 'russo', zh: 'cinese', sq: 'albanese', pl: 'polacco' };
-const fonteDi = filo => filo.split(':')[0];
-const quando = d => d?.slice(0, 10) === oggiISO() ? d.slice(11, 16) : dataBreve(d?.slice(0, 10));
+const NOMI = { gmail: 'Gmail', outlook: 'Outlook', whatsapp: 'WhatsApp', telegram: 'Telegram', app: 'App Jazz', jazz: 'Nota interna' };
+const LINGUE = new Intl.DisplayNames(['it'], { type: 'language' });
+const lingua = l => { try { return LINGUE.of(l); } catch { return l; } };
+const quando = d => d?.slice(0, 10) === oggiISO() ? d.slice(11, 16) : `${dataBreve(d?.slice(0, 10))}, ${d?.slice(11, 16)}`;
+// [chiave nell'indirizzo, nome, cartella del server, testo quando è vuota, filtro in più]
+const CARTELLE = [
+  ['', 'Da rispondere', 'rispondere', 'Niente da rispondere. La posta si controlla ogni 5 minuti.'],
+  ['altra', 'Altra corrispondenza', 'altra', 'Qui vanno newsletter, notifiche e ringraziamenti: i messaggi che non chiedono una risposta.'],
+  ['risposte', 'Risposte', 'risposte', 'Qui restano le conversazioni a cui avete risposto.'],
+  ['scartate', 'Scartate', 'scartate', 'Niente da controllare. Qui arrivano i mittenti esclusi e ciò che scartate a mano.', f => !f.controllata],
+  ['controllate', 'Scarto confermato', 'scartate', 'Qui restano le conversazioni che avete confermato di scartare.', f => f.controllata],
+  ['archiviate', 'Archiviate', 'archiviate', 'Nessuna conversazione archiviata.'],
+  ['jazz', 'Messaggi di Jazz', 'jazz', 'Nessun messaggio dalle app Jazz collegate (JazzGrant, JazzDonor). Si collegano in Ente, Collegamenti.'],
+];
+const VISTE = ['tipo', 'lingue', 'auto', 'filtri'];
+const MOTIVI = { mittente: 'Mittente escluso', parola: 'Parola esclusa', mano: 'Scartata da voi' };
+const STATO = f => f.cartella === 'scartate' ? MOTIVI[f.motivo] || 'Scartata' : f.cartella === 'risposte' ? 'Risposto' : f.cartella === 'archiviate' ? 'Archiviata'
+  : f.cartella === 'jazz' ? 'Da un\'app Jazz' : f.bozza ? 'Bozza pronta' : f.cartella === 'altra' ? 'Nessuna risposta' : 'Da rispondere';
+const tag = f => 'tag' + (f.bozza && f.cartella === 'rispondere' ? ' tag--attivo' : f.cartella === 'risposte' ? ' tag--fatto' : '');
+// Più filtri insieme, con una voce di cronologia: "indietro" torna all'elenco.
+const apri = nuovi => { const p = new URLSearchParams(location.search); for (const [k, v] of Object.entries(nuovi)) v ? p.set(k, v) : p.delete(k); vai('/posta' + (p.toString() ? '?' + p : '')); };
+const Fonte = ({ di }) => <span className="posta__fonte" title={NOMI[di]}><Logo di={di} /></span>;
 
-function Messaggio({ m, org }) {
-  const [tr, setTr] = useState(m.lingua && m.lingua !== 'it' ? { traduzione: m.traduzione, lingua: m.lingua } : null), [errore, setErrore] = useState(''), [attesa, setAttesa] = useState(false);
+function Messaggio({ m, org, ai }) {
+  const [tr, setTr] = useState(m.lingua && m.lingua !== 'it' && m.traduzione ? m : null), [errore, setErrore] = useState(''), [attesa, setAttesa] = useState(false);
   const traduci = async () => { setErrore(''); setAttesa(true); try { setTr(await api(`/org/${org.slug}/posta/${m.id}/traduci`, { metodo: 'POST' })); } catch (x) { setErrore(x.message); } finally { setAttesa(false); } };
   const nostro = m.verso === 'esce';
   return (
-    <article className={'messaggio' + (nostro ? ' messaggio--nostro' : '') + (m.canale === 'jazz' ? ' messaggio--nota' : '')}>
-      <header className="messaggio__testa"><Logo di={m.canale} /><strong>{nostro ? (m.canale === 'jazz' ? `Nota di ${m.autore || 'squadra'}` : `${org.nome}${m.autore ? `, ${m.autore}` : ''}`) : (m.da_nome || m.da)}</strong>
-        {!nostro && m.da_nome && m.da && <span className="tabella__meta">{m.da}</span>}<span className="tabella__meta messaggio__quando">{quando(m.data)}</span></header>
-      {m.oggetto && <p className="messaggio__oggetto">{m.oggetto}</p>}
-      <div className={tr?.traduzione ? 'messaggio__doppio' : ''}>
-        <div className="messaggio__testo">{m.testo}</div>
-        {tr?.traduzione && <div className="messaggio__testo messaggio__traduzione"><span className="campo__etichetta">Traduzione in italiano{tr.lingua ? `, dal ${LINGUE[tr.lingua] || tr.nome_lingua || tr.lingua}` : ''}</span>{tr.traduzione}</div>}
+    <div className="posta__messaggio">
+      <p className="tabella__meta"><Fonte di={m.canale} /><strong>{nostro ? (m.automatico ? 'Risposta automatica' : `${org.nome}${m.autore ? `, ${m.autore}` : ''}`) : (m.da_nome || m.da)}</strong>, {quando(m.data)}</p>
+      <div className={tr?.traduzione ? 'posta__affianco' : undefined}>
+        <section><h3>Originale{tr?.lingua && tr.lingua !== 'it' ? `, ${lingua(tr.lingua)}` : ''}</h3><div className="posta__originale" tabIndex={0} lang={tr?.lingua || undefined}>{m.testo || 'Messaggio senza testo.'}</div></section>
+        {tr?.traduzione && <section><h3>In italiano</h3><div className="posta__originale" tabIndex={0} lang="it">{tr.traduzione}</div></section>}
       </div>
-      {m.allegati?.length > 0 && <ul className="allegati__lista">{m.allegati.map((a, i) => typeof a === 'number'
-        ? <li key={i}><a href={`/api/org/${org.slug}/documenti/${a}/file?vedi`} target="_blank" rel="noreferrer">Allegato {i + 1}</a></li>
-        : <li key={i}><a href={`/api/org/${org.slug}/posta/${m.id}/allegato/${i}`}>{a.nome}</a></li>)}</ul>}
-      {!nostro && m.canale !== 'app' && !tr && <button type="button" className="btn btn--piccolo btn--testo" onClick={traduci} disabled={attesa}>{attesa ? 'Traduco…' : 'Traduci'}</button>}
-      {tr && !tr.traduzione && <span className="tabella__meta">È già in italiano.</span>}
+      {m.allegati?.length > 0 && <p className="tabella__meta">Allegati: {m.allegati.map((a, i) => typeof a === 'number'
+        ? <a key={i} href={`/api/org/${org.slug}/documenti/${a}/file?vedi`} target="_blank" rel="noreferrer">documento {i + 1} </a>
+        : <a key={i} href={`/api/org/${org.slug}/posta/${m.id}/allegato/${i}`}>{a.nome} </a>)}</p>}
+      {!nostro && ai && m.canale !== 'app' && !tr && <button type="button" className="btn btn--piccolo posta__traduci" onClick={traduci} disabled={attesa} aria-busy={attesa}>{attesa ? 'Traduco…' : 'Traduci in italiano'}</button>}
+      {tr && !tr.traduzione && <p className="campo__aiuto">È già in italiano.</p>}
       <Errore testo={errore} />
-    </article>);
-}
-
-function ScegliDocumenti({ scelti, cambia }) {
-  const { org } = useOrg();
-  const d = useDati(`/org/${org.slug}/documenti`);
-  return (
-    <fieldset className="scelte"><legend className="campo__etichetta">Allega documenti dell'associazione</legend>
-      {(d.dati || []).slice(0, 60).map(x => <label key={x.id} className="scelta"><input type="checkbox" checked={scelti.includes(x.id)} onChange={e => cambia(e.target.checked ? [...scelti, x.id] : scelti.filter(y => y !== x.id))} />{x.nome}</label>)}
-      {!d.dati?.length && <p className="tabella__meta">Nessun documento caricato.</p>}
-    </fieldset>);
-}
-
-function Rispondi({ filo, ultimo, fatto }) {
-  const { org } = useOrg();
-  const fonte = fonteDi(filo.filo), rispondibile = fonte !== 'jazz' && (fonte !== 'app' || /^app:\d+:/.test(filo.filo)), risposte = useDati(`/org/${org.slug}/risposte`);
-  const [testo, setTesto] = useState(''), [nota, setNota] = useState(!rispondibile), [allegati, setAllegati] = useState([]), [vediDoc, setVediDoc] = useState(false);
-  const [bozza, setBozza] = useState(null), [errore, setErrore] = useState(''), [attesa, setAttesa] = useState('');
-  const conto = filo.messaggi.find(m => m.canale !== 'jazz')?.conto, a = [...filo.messaggi].reverse().find(m => m.verso === 'entra' && m.canale !== 'jazz')?.da;
-  const ai = async () => {
-    setErrore(''); setAttesa('bozza');
-    try { const b = await api(`/org/${org.slug}/posta/${ultimo.id}/bozza`, { metodo: 'POST' }); setTesto(b.testo); setBozza(b); setAllegati(b.allegati); if (b.allegati.length) setVediDoc(true); }
-    catch (x) { setErrore(x.message); } finally { setAttesa(''); }
-  };
-  const manda = async e => {
-    e.preventDefault(); setErrore(''); setAttesa('invio');
-    try {
-      const oggetto = ultimo.oggetto && !nota ? `Re: ${ultimo.oggetto.replace(/^re:\s*/i, '')}` : null;
-      await api(`/org/${org.slug}/posta/invia`, { metodo: 'POST', dati: { canale: nota ? 'jazz' : fonte, conto, a, oggetto, testo, filo: filo.filo, allegati } });
-      setTesto(''); setAllegati([]); setBozza(null); fatto();
-    } catch (x) { setErrore(x.message); } finally { setAttesa(''); }
-  };
-  return (
-    <form className="rispondi" onSubmit={manda}>
-      <div className="rispondi__barra">
-        {rispondibile && <div className="schede schede--piccole" role="tablist">
-          <button type="button" role="tab" className="scheda" aria-selected={!nota} onClick={() => setNota(false)}><Logo di={fonte} />Rispondi</button>
-          <button type="button" role="tab" className="scheda" aria-selected={nota} onClick={() => setNota(true)}><Logo di="jazz" />Nota interna</button></div>}
-        {!nota && <button type="button" className="btn btn--piccolo" onClick={ai} disabled={!!attesa}><Logo di="ai" />{attesa === 'bozza' ? 'Scrivo…' : 'Bozza AI'}</button>}
-        {!nota && risposte.dati?.length > 0 && <select aria-label="Risposta tipo" value="" onChange={e => { const r = risposte.dati.find(x => String(x.id) === e.target.value); if (r) setTesto(r.testo); }}>
-          <option value="">Risposta tipo…</option>{risposte.dati.map(r => <option key={r.id} value={r.id}>{r.nome}</option>)}</select>}
-      </div>
-      <div className={bozza?.testo_it ? 'messaggio__doppio' : ''}>
-        <textarea rows={6} value={testo} onChange={e => setTesto(e.target.value)} placeholder={nota ? 'La vede solo la squadra.' : 'Scrivi la risposta…'} required />
-        {bozza?.testo_it && <div className="messaggio__testo messaggio__traduzione"><span className="campo__etichetta">La bozza in italiano, per controllarla</span>{bozza.testo_it}</div>}
-      </div>
-      {bozza && <p className="tabella__meta">Bozza scritta da {bozza.modello}{bozza.lingua && bozza.lingua !== 'it' ? ` nella lingua di chi scrive (${bozza.lingua})` : ''}: rileggila prima di mandarla.</p>}
-      {!nota && fonte !== 'app' && <>
-        <button type="button" className="btn btn--piccolo btn--testo" aria-expanded={vediDoc} onClick={() => setVediDoc(!vediDoc)}>Allegati{allegati.length ? ` (${allegati.length})` : ''}</button>
-        {vediDoc && <ScegliDocumenti scelti={allegati} cambia={setAllegati} />}</>}
-      <Errore testo={errore} />
-      <div className="modulo__azioni"><button className="btn btn--primario" disabled={!!attesa}>{attesa === 'invio' ? 'Mando…' : nota ? 'Salva la nota' : 'Manda'}</button></div>
-    </form>);
-}
-
-function Filo({ f, ricarica }) {
-  const { org } = useOrg();
-  const d = useDati(`/org/${org.slug}/posta/filo/${encodeURIComponent(f)}`, [f]);
-  const archivia = async no => { await api(`/org/${org.slug}/posta/filo/${encodeURIComponent(f)}/archivia`, { metodo: 'POST', dati: { no } }); ricarica(); if (!no) impostaParametro('filo', ''); };
-  return (
-    <Stati stato={d} vuoto={null}>{filo => {
-      const ultimo = [...filo.messaggi].reverse().find(m => m.verso === 'entra') || filo.messaggi.at(-1), archiviato = filo.messaggi.some(m => m.stato === 'archiviato');
-      return (<>
-        <div className="filo__testa">
-          <h2>{filo.messaggi.find(m => m.oggetto)?.oggetto || ultimo.da_nome || ultimo.da || 'Conversazione'}</h2>
-          {filo.persona && <Link a={`/rubrica?persona=${filo.persona.id}`} className="tag tag--blu">In rubrica: {filo.persona.nome}</Link>}
-          <Scrive><button type="button" className="btn btn--piccolo" onClick={() => archivia(archiviato)}>{archiviato ? 'Riporta in arrivo' : 'Archivia'}</button></Scrive>
-        </div>
-        <div className="filo__messaggi">{filo.messaggi.map(m => <Messaggio key={m.id} m={m} org={org} />)}</div>
-        <Scrive><Rispondi key={f} filo={{ ...filo, filo: f }} ultimo={ultimo} fatto={() => { d.ricarica(); ricarica(); }} /></Scrive>
-      </>);
-    }}</Stati>);
-}
-
-function NuovoMessaggio({ conti, chiudi, fatto }) {
-  const { org } = useOrg();
-  const email = conti.filter(c => EMAIL.includes(c.canale));
-  const [v, setV] = useState({ conto: email[0] ? `${email[0].canale}|${email[0].conto}` : '', a: '', oggetto: '', testo: '' }), [allegati, setAllegati] = useState([]), [errore, setErrore] = useState('');
-  const manda = async e => {
-    e.preventDefault(); setErrore('');
-    const [canale, conto] = v.conto.split('|');
-    try { await api(`/org/${org.slug}/posta/invia`, { metodo: 'POST', dati: { canale, conto, a: v.a, oggetto: v.oggetto, testo: v.testo, allegati } }); fatto(); } catch (x) { setErrore(x.message); }
-  };
-  if (!email.length) return <p>Collega prima un account Gmail o Outlook in <Link a="/impostazioni">Impostazioni</Link>.</p>;
-  return (
-    <form className="modulo" onSubmit={manda}>
-      <Campo etichetta="Da"><select value={v.conto} onChange={e => setV({ ...v, conto: e.target.value })}>{email.map(c => <option key={c.canale + c.conto} value={`${c.canale}|${c.conto}`}>{c.conto} ({c.canale === 'gmail' ? 'Gmail' : 'Outlook'})</option>)}</select></Campo>
-      <Campo etichetta="A" aiuto="Più indirizzi separati da virgola."><input value={v.a} onChange={e => setV({ ...v, a: e.target.value })} required /></Campo>
-      <Campo etichetta="Oggetto"><input value={v.oggetto} onChange={e => setV({ ...v, oggetto: e.target.value })} required maxLength={300} /></Campo>
-      <Campo etichetta="Testo"><textarea rows={8} value={v.testo} onChange={e => setV({ ...v, testo: e.target.value })} required /></Campo>
-      <ScegliDocumenti scelti={allegati} cambia={setAllegati} />
-      <Errore testo={errore} /><div className="modulo__azioni"><button className="btn btn--primario">Manda</button><button type="button" className="btn" onClick={chiudi}>Annulla</button></div>
-    </form>);
-}
-
-// Una comunicazione a tutti i soci (o volontari, tesserati...): una email per persona, solo a chi ha dato il consenso alle comunicazioni.
-function Comunicazione({ conti, chiudi }) {
-  const { org } = useOrg();
-  const email = conti.filter(c => EMAIL.includes(c.canale));
-  const [v, setV] = useState({ conto: email[0] ? `${email[0].canale}|${email[0].conto}` : '', ruolo: 'socio', oggetto: '', testo: 'Ciao {nome},\n\n' }), [quanti, setQuanti] = useState(null), [esito, setEsito] = useState(null), [errore, setErrore] = useState(''), [attesa, setAttesa] = useState('');
-  const dati = () => { const [canale, conto] = v.conto.split('|'); return { ...v, canale, conto }; };
-  useEffect(() => { api(`/org/${org.slug}/posta/comunicazione`, { metodo: 'POST', dati: { ...dati(), oggetto: 'x', testo: 'x', prova: true } }).then(r => setQuanti(r.destinatari)).catch(() => setQuanti(null)); }, [v.ruolo]);
-  const ai = async () => { setAttesa('ai'); setErrore(''); try { setV({ ...v, testo: (await api(`/org/${org.slug}/ai/bozza`, { metodo: 'POST', dati: { richiesta: `Comunicazione ai ${v.ruolo === 'tutti' ? 'contatti' : v.ruolo}: ${v.oggetto}. Inizia con "Ciao {nome},".` } })).testo }); } catch (x) { setErrore(x.message); } finally { setAttesa(''); } };
-  const manda = async e => { e.preventDefault(); if (!confirm(`Mandare a ${quanti} persone?`)) return; setAttesa('invio'); setErrore(''); try { setEsito(await api(`/org/${org.slug}/posta/comunicazione`, { metodo: 'POST', dati: dati() })); } catch (x) { setErrore(x.message); } finally { setAttesa(''); } };
-  if (!email.length) return <p>Collega prima un account Gmail o Outlook in <Link a="/impostazioni">Impostazioni</Link>.</p>;
-  if (esito) return <div className="modulo"><p role="status"><strong>{esito.inviati}</strong> email mandate.</p>{esito.errori.length > 0 && <ul className="errori">{esito.errori.map(x => <li key={x}>{x}</li>)}</ul>}<button type="button" className="btn" onClick={chiudi}>Chiudi</button></div>;
-  return (
-    <form className="modulo" onSubmit={manda}>
-      <div className="griglia-campi">
-        <Campo etichetta="A chi"><select value={v.ruolo} onChange={e => setV({ ...v, ruolo: e.target.value })}>
-          {[['socio', 'Soci in carica'], ['volontario', 'Volontari'], ['tesserato', 'Tesserati'], ['contatto', 'Contatti'], ['tutti', 'Tutta la rubrica']].map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></Campo>
-        <Campo etichetta="Da"><select value={v.conto} onChange={e => setV({ ...v, conto: e.target.value })}>{email.map(c => <option key={c.canale + c.conto} value={`${c.canale}|${c.conto}`}>{c.conto}</option>)}</select></Campo>
-      </div>
-      <p className="tabella__meta">{quanti == null ? '…' : `${quanti} persone con email e consenso alle comunicazioni.`} Ognuna riceve la sua email: nessuno vede gli altri indirizzi.</p>
-      <Campo etichetta="Oggetto"><input value={v.oggetto} onChange={e => setV({ ...v, oggetto: e.target.value })} required maxLength={300} /></Campo>
-      <Campo etichetta="Testo" aiuto="{nome} diventa il nome di ogni persona."><textarea rows={8} value={v.testo} onChange={e => setV({ ...v, testo: e.target.value })} required /></Campo>
-      <Errore testo={errore} />
-      <div className="modulo__azioni"><button className="btn btn--primario" disabled={!quanti || !!attesa}>{attesa === 'invio' ? 'Mando…' : 'Manda'}</button>
-        <button type="button" className="btn" onClick={ai} disabled={!v.oggetto || !!attesa}><Logo di="ai" />{attesa === 'ai' ? 'Scrivo…' : 'Bozza AI'}</button><button type="button" className="btn" onClick={chiudi}>Annulla</button></div>
-    </form>);
-}
-
-function RisposteTipo() {
-  const { org } = useOrg();
-  const d = useDati(`/org/${org.slug}/risposte`);
-  const vuota = { nome: '', testo: '', automatica: false, canali: [] };
-  const [v, setV] = useState(vuota), [errore, setErrore] = useState('');
-  const salva = async e => { e.preventDefault(); setErrore(''); try { await api(`/org/${org.slug}/risposte${v.id ? '/' + v.id : ''}`, { metodo: v.id ? 'PUT' : 'POST', dati: v }); setV(vuota); d.ricarica(); } catch (x) { setErrore(x.message); } };
-  const togli = async r => { if (!confirm(`Togliere «${r.nome}»?`)) return; await api(`/org/${org.slug}/risposte/${r.id}`, { metodo: 'DELETE' }); d.ricarica(); };
-  return (
-    <div className="modulo">
-      <ul className="allegati__lista">{(d.dati || []).map(r => <li key={r.id}><strong>{r.nome}</strong>{r.automatica ? <span className="tag tag--viola">Automatica: {r.canali.join(', ')}</span> : null}
-        <button type="button" className="btn btn--piccolo" onClick={() => setV({ ...r, automatica: !!r.automatica })}>Cambia</button><button type="button" className="btn btn--piccolo btn--testo" onClick={() => togli(r)}>Togli</button></li>)}</ul>
-      <form className="foglio modulo" onSubmit={salva}>
-        <Campo etichetta="Nome"><input value={v.nome} onChange={e => setV({ ...v, nome: e.target.value })} required maxLength={100} placeholder="Iscrizioni ai corsi" /></Campo>
-        <Campo etichetta="Testo"><textarea rows={4} value={v.testo} onChange={e => setV({ ...v, testo: e.target.value })} required /></Campo>
-        <label className="scelta"><input type="checkbox" checked={v.automatica} onChange={e => setV({ ...v, automatica: e.target.checked })} />Mandala da sola al primo messaggio di una conversazione</label>
-        {v.automatica && <fieldset className="scelte scelte--riga"><legend className="campo__etichetta">Su quali canali</legend>
-          {[['gmail', 'Gmail'], ['outlook', 'Outlook'], ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram']].map(([k, n]) => <label key={k} className="scelta"><input type="checkbox" checked={v.canali.includes(k)} onChange={e => setV({ ...v, canali: e.target.checked ? [...v.canali, k] : v.canali.filter(x => x !== k) })} /><Logo di={k} />{n}</label>)}</fieldset>}
-        <p className="tabella__meta">Mai a risposte automatiche, newsletter o indirizzi no-reply.</p>
-        <Errore testo={errore} /><div className="modulo__azioni"><button className="btn btn--primario">{v.id ? 'Salva' : 'Aggiungi'}</button>{v.id && <button type="button" className="btn" onClick={() => setV(vuota)}>Annulla</button>}</div>
-      </form>
     </div>);
 }
 
-export default function Posta() {
+// Le note interne: le vede solo la squadra, non partono mai.
+function Note({ filo, note, onCambio }) {
   const { org } = useOrg();
+  const [t, setT] = useState(''), [errore, setErrore] = useState('');
+  const aggiungi = async e => { e.preventDefault(); setErrore(''); try { await api(`/org/${org.slug}/posta/invia`, { metodo: 'POST', dati: { canale: 'jazz', filo, testo: t } }); setT(''); onCambio(); } catch (x) { setErrore(x.message); } };
+  return (
+    <section className="note" aria-labelledby="note-titolo">
+      <h3 id="note-titolo">Note interne</h3>
+      {note.length > 0 && <ul className="note__elenco">{note.map(n => <li key={n.id}><p className="tabella__meta">{n.autore || 'Squadra'}, {quando(n.data)}</p><p className="note__testo">{n.testo}</p></li>)}</ul>}
+      <form className="posta__modulo" onSubmit={aggiungi}>
+        <Campo etichetta="Aggiungi una nota" aiuto="La vede solo la squadra: per esempio, chi se ne occupa."><textarea rows={2} maxLength={5000} value={t} onChange={e => setT(e.target.value)} required /></Campo>
+        <button className="btn btn--piccolo">Salva la nota</button>
+      </form>
+      <Errore testo={errore} />
+    </section>);
+}
+
+function Aperta({ f, ai, onCambio }) {
+  const { org } = useOrg();
+  const url = `/org/${org.slug}/posta/filo/${encodeURIComponent(f)}`;
+  const d = useDati(url, [f]);
+  const [scritta, setScritta] = useState(''), [allegati, setAllegati] = useState([]), [istruzioni, setIstruzioni] = useState(''), [prima, setPrima] = useState('');
+  const [bozzaIt, setBozzaIt] = useState(null), [lavoro, setLavoro] = useState(''), [errore, setErrore] = useState(''), [situazione, setSituazione] = useState(''), [tipoSalvata, setTipoSalvata] = useState(false);
+  useEffect(() => { if (d.dati) { setScritta(d.dati.bozza || ''); setAllegati(d.dati.bozza_allegati || []); setBozzaIt(d.dati.bozza_it); } }, [d.dati]);
   const puo = usePuoScrivere();
-  const { parametri } = usePercorso();
-  const canale = parametri.get('canale') || '', conto = parametri.get('conto') || '', q = parametri.get('q') || '', archivio = parametri.get('archivio') === '1', filo = parametri.get('filo');
-  const p = useDati(`/org/${org.slug}/posta?${new URLSearchParams({ ...(canale && { canale }), ...(conto && { conto }), ...(q && { q }), ...(archivio && { archivio: '1' }) })}`);
-  const [aperta, setAperta] = useState(null), [stato, setStato] = useState('');
-  const conti = p.dati?.conti || [];
-  // Gli account email collegati, anche prima che arrivi il primo messaggio.
-  const conn = useDati(`/org/${org.slug}/connettori`, [org.slug]);
-  const contiEmail = (conn.dati || []).filter(c => /^(google|outlook):/.test(c.tipo)).map(c => ({ canale: c.tipo.startsWith('google:') ? 'gmail' : 'outlook', conto: c.email }));
-  const aggiorna = async () => { setStato('Controllo la posta…'); try { const r = await api(`/org/${org.slug}/posta/aggiorna`, { metodo: 'POST' }); setStato(r.nuovi ? `${r.nuovi} messaggi nuovi.` : 'Nessun messaggio nuovo.'); p.ricarica(); } catch (x) { setStato(x.message); } };
+  async function fai(chi, fn, dopo = d.ricarica) { setLavoro(chi); setErrore(''); try { await fn(); dopo(); onCambio(); } catch (e) { setErrore(e.message); } finally { setLavoro(''); } }
+  const blocco = azione => fai(azione, () => api(`/org/${org.slug}/posta/blocco`, { metodo: 'POST', dati: { azione, fili: [f] } }), () => apri({ filo: '' }));
+  return (
+    <section className="posta__aperta" aria-label="Conversazione aperta">
+      <div><button type="button" className="btn btn--testo btn--piccolo" onClick={() => apri({ filo: '' })}>Torna all'elenco</button></div>
+      <Stati stato={d} righe={5} vuoto={<p>Conversazione non trovata.</p>}>
+        {p => {
+          const veri = p.messaggi.filter(m => m.canale !== 'jazz'), note = p.messaggi.filter(m => m.canale === 'jazz');
+          const ultimo = [...veri].reverse().find(m => m.verso === 'entra') || veri.at(-1), fonte = veri[0]?.canale || 'jazz';
+          const rispondibile = fonte !== 'app' || /^app:\d+:/.test(f);
+          const conto = veri.find(m => m.conto)?.conto, email = EMAIL.includes(fonte);
+          const manda = () => fai('invia', () => api(`/org/${org.slug}/posta/invia`, { metodo: 'POST', dati: { canale: fonte, conto, a: ultimo?.da, filo: f, testo: scritta, allegati,
+            oggetto: email && ultimo?.oggetto ? `Re: ${ultimo.oggetto.replace(/^re:\s*/i, '')}` : null } }), () => apri({ filo: '' }));
+          const prepara = () => { setPrima(scritta); fai('ai', async () => { const b = await api(`${url}/bozza`, { metodo: 'POST', dati: { istruzioni, attuale: scritta } }); setIstruzioni(''); setScritta(b.testo); setAllegati(b.allegati); setBozzaIt(b.testo_it); }, () => {}); };
+          return <>
+            <h2>{veri.find(m => m.oggetto)?.oggetto || ultimo?.da_nome || ultimo?.da || 'Conversazione'}</h2>
+            <dl className="dl"><dt>Da</dt><dd>{ultimo?.da_nome && ultimo.da_nome !== ultimo.da ? `${ultimo.da_nome}${ultimo.da ? `, ${ultimo.da}` : ''}` : ultimo?.da || ultimo?.da_nome}</dd>
+              {p.persona && <><dt>In rubrica</dt><dd><Link a={`/rubrica?persona=${p.persona.id}`}>{p.persona.nome}</Link></dd></>}
+              <dt>Arrivata con</dt><dd><Fonte di={fonte} />{NOMI[fonte]}</dd>{conto && <><dt>Arrivata a</dt><dd>{conto}, {quando(ultimo?.data)}</dd></>}
+              {ultimo?.lingua && <><dt>Lingua</dt><dd>{lingua(ultimo.lingua)}</dd></>}
+              {p.cartella === 'scartate' && p.motivo && <><dt>Scartata perché</dt><dd>{MOTIVI[p.motivo]}</dd></>}
+              {veri.length > 1 && <><dt>Messaggi</dt><dd>{veri.length}</dd></>}</dl>
+            {veri.length > 1 && <details><summary>Messaggi precedenti ({veri.length - 1})</summary>{veri.slice(0, -1).map(m => <Messaggio key={m.id} m={m} org={org} ai={ai} />)}</details>}
+            {veri.at(-1) && <Messaggio key={veri.at(-1).id} m={veri.at(-1)} org={org} ai={ai} />}
+            {puo && p.cartella !== 'scartate' && rispondibile && <>
+              <Campo etichetta="Risposta" aiuto={conto ? `Parte da ${conto}, nella stessa conversazione.` : 'Parte nella stessa conversazione.'}><textarea rows={10} value={scritta} onChange={e => setScritta(e.target.value)} /></Campo>
+              {email && <div className="posta__allegati"><h3>Allegati</h3><details open={allegati.length > 0}><summary>{allegati.length ? `${allegati.length} documenti allegati` : 'Allega un documento'}</summary><div className="posta__modulo"><ScegliDocumenti scelti={allegati} cambia={setAllegati} /></div></details></div>}
+              {ai && <div className="posta__riscrivi">
+                <Campo etichetta={scritta ? 'Non ti convince? Cosa cambiare' : "Cosa deve dire la risposta scritta dall'AI"} aiuto={scritta ? 'Facoltativo: per esempio, più breve, o chiedi di spostare a marzo.' : 'Facoltativo: per esempio, accetta ma chiedi il certificato medico.'}><input value={istruzioni} maxLength={1000} onChange={e => setIstruzioni(e.target.value)} /></Campo>
+                <div className="zona__azioni"><button type="button" className="btn" disabled={!!lavoro} aria-busy={lavoro === 'ai'} onClick={prepara}>{lavoro === 'ai' ? 'Scrivo…' : scritta ? 'Riscrivi la bozza' : 'Prepara la bozza'}</button>
+                  {prima.trim() && prima !== scritta && !lavoro && <button type="button" className="btn btn--testo" onClick={() => setScritta(prima)}>Torna alla bozza di prima</button>}</div></div>}
+              {bozzaIt && <details><summary>La bozza in italiano</summary><div className="posta__originale" tabIndex={0}>{bozzaIt}</div></details>}
+              <div className="zona__azioni">
+                <button type="button" className="btn btn--primario" disabled={!!lavoro || !scritta.trim()} aria-busy={lavoro === 'invia'} onClick={manda}>{lavoro === 'invia' ? 'Invio…' : 'Approva e invia'}</button>
+                <button type="button" className="btn" disabled={!!lavoro || (scritta === (p.bozza || '') && JSON.stringify(allegati) === JSON.stringify(p.bozza_allegati))} onClick={() => fai('salva', () => api(url, { metodo: 'PUT', dati: { bozza: scritta, allegati } }))}>Salva la bozza</button>
+                {p.cartella !== 'risposte' && <button type="button" className="btn btn--testo" disabled={!!lavoro} onClick={() => blocco('risposto')}>Ho già risposto io</button>}
+              </div></>}
+            {errore && <p className="errore-campo" role="alert">{errore}</p>}
+            {puo && <Note filo={f} note={note} onCambio={d.ricarica} />}
+            {puo && scritta.trim() && p.cartella !== 'scartate' && <details><summary>Usa come risposta tipo</summary><div className="posta__modulo">
+              {tipoSalvata ? <p className="coll__fatto" role="status">Salvata: le prossime bozze in questa situazione la seguiranno.</p> : <>
+                <Campo etichetta="Quando vale" aiuto="Per esempio: un genitore chiede come iscrivere un figlio. La risposta qui sopra diventa il modello: togli prima i nomi e le date che cambiano."><input value={situazione} maxLength={100} onChange={e => setSituazione(e.target.value)} /></Campo>
+                <button type="button" className="btn" disabled={!!lavoro || !situazione.trim()} onClick={() => fai('tipo', () => api(`/org/${org.slug}/risposte`, { metodo: 'POST', dati: { nome: situazione, testo: scritta } }), () => setTipoSalvata(true))}>Salva come risposta tipo</button></>}</div></details>}
+            {puo && (p.cartella === 'scartate' ? <>
+              <div className="zona__azioni"><button type="button" className="btn btn--primario" disabled={!!lavoro} onClick={() => blocco('entra')}>Non andava scartata</button>
+                {!p.controllata && <button type="button" className="btn" disabled={!!lavoro} onClick={() => blocco('conferma')}>Va bene scartarla</button>}
+                <button type="button" className="btn" disabled={!!lavoro} onClick={() => confirm('Eliminare questa conversazione da JazzAsso? Non si può annullare. Nella casella di posta resta.') && blocco('elimina')}>Elimina</button></div>
+              <p className="campo__aiuto">Se non andava scartata, torna tra i messaggi e quelli di questo mittente da ora entrano sempre.</p></>
+              : <div className="zona__azioni">{p.cartella === 'archiviate' ? <button type="button" className="btn btn--piccolo" disabled={!!lavoro} onClick={() => blocco('ripristina')}>Riporta in elenco</button>
+                : <button type="button" className="btn btn--piccolo" disabled={!!lavoro} onClick={() => blocco('archivia')}>Archivia</button>}
+                {p.cartella !== 'jazz' && <button type="button" className="btn btn--piccolo" disabled={!!lavoro} onClick={() => blocco('scarta')}>Scarta</button>}
+                {email && ultimo?.da && <button type="button" className="btn btn--piccolo" disabled={!!lavoro} onClick={() => confirm(`I messaggi di ${ultimo.da_nome || ultimo.da} non entreranno più in Inbox. Continuare?`) && blocco('blocca')}>Escludi il mittente</button>}</div>)}
+          </>;
+        }}
+      </Stati>
+    </section>);
+}
+
+// Le situazioni che si ripetono e come risponde l'ente: l'AI le segue quando prepara le bozze.
+function RisposteTipo() {
+  const { org } = useOrg();
+  const d = useDati(`/org/${org.slug}/risposte`);
+  const [v, setV] = useState({ nome: '', testo: '' }), [errore, setErrore] = useState('');
+  const puo = usePuoScrivere();
+  const salva = async e => { e.preventDefault(); setErrore(''); try { await api(`/org/${org.slug}/risposte`, { metodo: 'POST', dati: v }); setV({ nome: '', testo: '' }); d.ricarica(); } catch (x) { setErrore(x.message); } };
+  const elimina = async t => { if (!confirm(`Eliminare la risposta tipo "${t.nome}"?`)) return; await api(`/org/${org.slug}/risposte/${t.id}`, { metodo: 'DELETE' }); d.ricarica(); };
+  return (
+    <section className="posta__aperta" aria-labelledby="tipo-titolo">
+      <h2 id="tipo-titolo">Risposte tipo</h2>
+      <p className="coll__testo">Situazioni che si ripetono e come rispondete di solito. Quando arriva un messaggio così, la bozza segue la vostra risposta, nella lingua giusta. Parte solo dopo "Approva e invia".</p>
+      {d.dati?.length > 0 && <ul className="coll__elenco">{d.dati.map(t => <li key={t.id}><div className="coll__riga"><strong>{t.nome}</strong>{puo && <button type="button" className="btn btn--testo btn--piccolo" onClick={() => elimina(t)}>Elimina</button>}</div><p className="posta__modello">{t.testo}</p></li>)}</ul>}
+      {puo && <form className="posta__modulo" onSubmit={salva}>
+        <Campo etichetta="Quando" aiuto="Per esempio: qualcuno chiede gli orari dei corsi."><input required maxLength={100} value={v.nome} onChange={e => setV({ ...v, nome: e.target.value })} /></Campo>
+        <Campo etichetta="Come rispondiamo" aiuto="I passaggi, o un testo intero da usare come modello."><textarea required maxLength={5000} value={v.testo} onChange={e => setV({ ...v, testo: e.target.value })} /></Campo>
+        <button type="submit" className="btn btn--primario">Salva la risposta tipo</button>
+      </form>}
+      <Errore testo={errore} />
+    </section>);
+}
+
+const SCELTE_LINGUE = ['it', 'en', 'fr', 'es', 'de', 'pt', 'ro', 'ar', 'uk', 'ru', 'sq', 'pl', 'zh', 'nl', 'el', 'tr'];
+function Lingue({ imp, salva }) {
+  const [prima, ...altre] = imp.lingue;
+  const [errore, setErrore] = useState('');
+  const cambia = async dati => { setErrore(''); try { await salva(dati); } catch (e) { setErrore(e.message); } };
+  const nomi = SCELTE_LINGUE.map(l => [l, lingua(l)]).sort((a, b) => a[1].localeCompare(b[1], 'it'));
+  return (
+    <section className="posta__aperta" aria-labelledby="lingue-titolo">
+      <h2 id="lingue-titolo">Lingue di risposta</h2>
+      <p className="coll__testo">La bozza è nella lingua del messaggio, se è tra quelle qui sotto. A chi scrive in un'altra lingua si risponde nella predefinita. I messaggi non in italiano si traducono accanto all'originale.</p>
+      <fieldset className="posta__lingue"><legend>Lingue</legend>
+        <Campo etichetta="Lingua predefinita"><select value={prima} onChange={e => cambia({ lingue: [e.target.value, ...imp.lingue.filter(l => l !== e.target.value)] })}>{nomi.map(([l, n]) => <option key={l} value={l}>{n}</option>)}</select></Campo>
+        <Campo etichetta="Aggiungi una lingua"><select value="" onChange={e => cambia({ lingue: [...imp.lingue, e.target.value] })}><option value="">Scegli</option>{nomi.filter(([l]) => !imp.lingue.includes(l)).map(([l, n]) => <option key={l} value={l}>{n}</option>)}</select></Campo>
+        <div className="tags"><span className="tag tag--attivo">{lingua(prima)}, predefinita</span>{altre.map(l => <button key={l} type="button" className="btn btn--piccolo" aria-label={`Togli ${lingua(l)}`} onClick={() => cambia({ lingue: imp.lingue.filter(x => x !== l) })}>{lingua(l)}, togli</button>)}</div>
+      </fieldset>
+      <Errore testo={errore} />
+    </section>);
+}
+
+function Automatica({ imp, salva }) {
+  const { org } = useOrg();
+  const [v, setV] = useState(imp.auto), [esito, setEsito] = useState({});
+  const invia = async e => {
+    e.preventDefault(); setEsito({});
+    if (v.attiva && !imp.auto.attiva && !confirm(`Da ora questo testo parte da solo, senza approvazione, a chi scrive a ${org.nome}. Accendere?`)) return;
+    try { const x = await salva({ auto: v }); setEsito({ ok: x.auto.attiva ? 'Salvata e accesa.' : 'Salvata, spenta.' }); } catch (err) { setEsito({ errore: err.message }); }
+  };
+  return (
+    <section className="posta__aperta" aria-labelledby="auto-titolo">
+      <h2 id="auto-titolo">Risposta automatica</h2>
+      <p className="coll__testo">Per esempio, per dire che il messaggio è arrivato e che risponderete presto. Parte solo per le conversazioni nuove, al massimo una volta a settimana alla stessa persona. Mai a notifiche, newsletter e mittenti esclusi. La risposta vera resta da approvare.</p>
+      <form className="posta__modulo posta__auto" onSubmit={invia}>
+        <div className="coll__riga"><h3>{org.nome}</h3><span className={'tag' + (imp.auto.attiva ? ' tag--attivo' : '')}>{imp.auto.attiva ? 'Accesa' : 'Spenta'}</span></div>
+        <Campo etichetta="Testo in italiano"><textarea maxLength={3000} required={v.attiva} value={v.it} onChange={e => setV({ ...v, it: e.target.value })} /></Campo>
+        <Campo etichetta="Testo per chi scrive in un'altra lingua" aiuto="Di solito in inglese. Va sotto quello in italiano."><textarea maxLength={3000} value={v.altre} onChange={e => setV({ ...v, altre: e.target.value })} /></Campo>
+        <label className="posta__tutte"><input type="checkbox" checked={v.attiva} onChange={e => setV({ ...v, attiva: e.target.checked })} /> Inviala da sola</label>
+        <div className="zona__azioni"><button type="submit" className="btn btn--primario">Salva</button></div>
+        {esito.errore && <p className="errore-campo" role="alert">{esito.errore}</p>}{esito.ok && <p className="coll__fatto" role="status">{esito.ok}</p>}
+      </form>
+    </section>);
+}
+
+// Chi non entra in Inbox: indirizzi, domini, parole. E chi entra sempre.
+function Filtri({ onCambio }) {
+  const { org } = useOrg();
+  const d = useDati(`/org/${org.slug}/posta/filtri`);
+  const [valore, setValore] = useState(''), [esito, setEsito] = useState({});
+  const manda = async dati => {
+    setEsito({});
+    try { const x = await api(`/org/${org.slug}/posta/filtri`, { metodo: 'POST', dati }); setEsito({ ok: x.scartate ? `Fatto. Conversazioni spostate tra le Scartate: ${x.scartate}.` : 'Fatto. Vale dai prossimi messaggi.' }); setValore(''); } catch (e) { setEsito({ errore: e.message }); }
+    d.ricarica(); onCambio();
+  };
+  const elenco = (voci, tipo) => <ul className="coll__elenco">{voci.map(v => <li key={v}><div className="coll__riga"><strong>{v}</strong><button type="button" className="btn btn--testo btn--piccolo" aria-label={`Togli ${v}`} onClick={() => manda({ tipo, valore: v, togli: true })}>Togli</button></div></li>)}</ul>;
+  return (
+    <section className="posta__aperta" aria-labelledby="filtri-titolo">
+      <h2 id="filtri-titolo">Mittenti esclusi</h2>
+      <p className="coll__testo">I loro messaggi non entrano in Inbox: finiscono tra le Scartate e non vengono mai cancellati dalla casella di posta.</p>
+      <form className="posta__modulo" onSubmit={e => { e.preventDefault(); manda({ tipo: 'blocca', valore }); }}>
+        <Campo etichetta="Escludi un indirizzo, un dominio o una parola" aiuto="Un indirizzo esclude quel mittente, un dominio come esempio.it tutti i suoi. Una parola esclude i messaggi che l'hanno nell'oggetto."><input required minLength={2} maxLength={200} value={valore} onChange={e => setValore(e.target.value)} /></Campo>
+        <button type="submit" className="btn btn--primario">Escludi</button>
+      </form>
+      {esito.errore && <p className="errore-campo" role="alert">{esito.errore}</p>}{esito.ok && <p className="coll__fatto" role="status">{esito.ok}</p>}
+      <Stati stato={d} vuoto={null}>{x => <>
+        {x.bloccati.length > 0 && <div><h3>Esclusi da voi</h3>{elenco(x.bloccati, 'blocca')}</div>}
+        {x.ammessi.length > 0 && <div><h3>Entrano sempre</h3><p className="coll__testo">Mittenti che avete recuperato dalle Scartate.</p>{elenco(x.ammessi, 'ammetti')}</div>}
+        {!x.bloccati.length && !x.ammessi.length && <p className="campo__aiuto">Nessun mittente escluso.</p>}
+      </>}</Stati>
+    </section>);
+}
+
+function Elenco({ lista, cartella, onCambio }) {
+  const { org } = useOrg();
+  const [scelte, setScelte] = useState([]), [errore, setErrore] = useState('');
+  const puo = usePuoScrivere();
+  const [chiave, , , vuota] = cartella, ids = lista.map(e => e.filo), valide = scelte.filter(x => ids.includes(x)), ferma = !valide.length;
+  async function blocco(azione) {
+    setErrore('');
+    try { await api(`/org/${org.slug}/posta/blocco`, { metodo: 'POST', dati: { azione, fili: valide } }); setScelte([]); } catch (e) { setErrore(e.message); }
+    onCambio();
+  }
+  if (!lista.length) return <div className="vuoto"><p>{vuota}</p></div>;
   return (
     <>
-      <Testata titolo="Posta" sotto="Email, WhatsApp, Telegram e messaggi delle app Jazz di tutta la squadra, in un posto solo."
-        azioni={<><button type="button" className="btn" onClick={aggiorna}>Aggiorna</button>
-          {puo && <><button type="button" className="btn" onClick={() => setAperta('risposte')}>Risposte tipo</button><button type="button" className="btn" onClick={() => setAperta('comunicazione')}>Comunicazione ai soci</button>
-            <button type="button" className="btn btn--primario" onClick={() => setAperta('nuovo')}>Nuova email</button></>}</>} />
-      {stato && <p className="nastro" role="status">{stato}</p>}
-      <div className="schede" role="tablist">{FONTI.map(([k, n]) => <button key={k} type="button" role="tab" className="scheda" aria-selected={canale === k} onClick={() => { impostaParametro('conto', ''); impostaParametro('canale', k); }}>{k && <Logo di={k} />}{n}</button>)}</div>
-      <div className="vassoio">
-        <Campo etichetta="Cerca"><input type="search" defaultValue={q} placeholder="Nome, oggetto, testo" onChange={e => impostaParametro('q', e.target.value)} /></Campo>
-        {conti.filter(c => !canale || c.canale === canale).length > 1 && <Campo etichetta="Account"><select value={conto} onChange={e => impostaParametro('conto', e.target.value)}>
-          <option value="">Tutti</option>{conti.filter(c => !canale || c.canale === canale).map(c => <option key={c.canale + c.conto} value={c.conto}>{c.conto || c.canale}</option>)}</select></Campo>}
-        <label className="scelta"><input type="checkbox" checked={archivio} onChange={e => impostaParametro('archivio', e.target.checked ? '1' : '')} />Archivio</label>
-      </div>
-      <div className={'posta' + (filo ? ' posta--aperta' : '')}>
-        <div className="posta__elenco">
-          <Stati stato={p} vuoto={null}>{d => !d.fili.length ? <div className="vuoto"><p>{q || canale ? 'Nessun messaggio con questi filtri.' : 'La posta è vuota. Collega Gmail, Outlook, WhatsApp o Telegram in Impostazioni, Connettori e AI.'}</p></div> : (
-            <ul className="fili">{d.fili.map(x => (
-              <li key={x.filo}><button type="button" className={'filo' + (x.da_leggere ? ' filo--nuovo' : '')} aria-current={x.filo === filo || undefined} onClick={() => impostaParametro('filo', x.filo)}>
-                <Logo di={x.fonte} />
-                <span className="filo__chi">{x.persona || x.da_nome || x.da || (x.canale === 'jazz' ? 'Nota interna' : x.a) || 'Senza nome'}{x.n > 1 && <span className="tabella__meta"> {x.n}</span>}</span>
-                <span className="filo__quando">{quando(x.data)}</span>
-                <span className="filo__oggetto">{x.oggetto || x.testo.slice(0, 120)}</span>
-                {x.da_leggere > 0 && <span className="filo__pallino" aria-label={`${x.da_leggere} da leggere`} />}
-              </button></li>))}</ul>)}</Stati>
-        </div>
-        <div className="posta__filo">
-          {filo ? <><button type="button" className="btn btn--piccolo btn--testo posta__indietro" onClick={() => impostaParametro('filo', '')}>‹ Torna all'elenco</button><Filo key={filo} f={filo} ricarica={p.ricarica} /></>
-            : <div className="vuoto"><p>Scegli una conversazione.</p></div>}
-        </div>
-      </div>
-      <Finestra aperta={aperta === 'nuovo'} chiudi={() => setAperta(null)} titolo="Nuova email" larga>{aperta === 'nuovo' && <NuovoMessaggio conti={contiEmail} chiudi={() => setAperta(null)} fatto={() => { setAperta(null); p.ricarica(); }} />}</Finestra>
-      <Finestra aperta={aperta === 'comunicazione'} chiudi={() => setAperta(null)} titolo="Comunicazione ai soci" larga>{aperta === 'comunicazione' && <Comunicazione conti={contiEmail} chiudi={() => { setAperta(null); p.ricarica(); }} />}</Finestra>
-      <Finestra aperta={aperta === 'risposte'} chiudi={() => setAperta(null)} titolo="Risposte tipo" larga>{aperta === 'risposte' && <RisposteTipo />}</Finestra>
+      {puo && <div className="posta__blocco">
+        <label className="posta__tutte"><input type="checkbox" checked={valide.length === ids.length} onChange={e => setScelte(e.target.checked ? ids : [])} /> {ferma ? 'Seleziona tutte' : valide.length === 1 ? 'Una selezionata' : `${valide.length} selezionate`}</label>
+        {['scartate', 'controllate'].includes(chiave) ? <>{chiave === 'scartate' && <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => blocco('conferma')}>Va bene scartarle</button>}
+          <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => blocco('entra')}>Non andavano scartate</button>
+          <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => confirm(`Eliminare ${valide.length === 1 ? 'questa conversazione' : `queste ${valide.length} conversazioni`} da JazzAsso? Non si può annullare.`) && blocco('elimina')}>Elimina</button></>
+          : chiave === 'archiviate' ? <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => blocco('ripristina')}>Riporta in elenco</button>
+          : <>{chiave === '' && <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => blocco('risposto')}>Segna come già risposte</button>}
+            <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => blocco('archivia')}>Archivia</button>
+            {chiave !== 'jazz' && <><button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => blocco('scarta')}>Scarta</button>
+              <button type="button" className="btn btn--piccolo" disabled={ferma} onClick={() => confirm('I messaggi di questi mittenti non entreranno più in Inbox. Continuare?') && blocco('blocca')}>Escludi i mittenti</button></>}</>}
+      </div>}
+      {errore && <p className="errore-campo" role="alert">{errore}</p>}
+      <ul className="posta__elenco">{lista.map(e => (
+        <li key={e.filo}>{puo && <input type="checkbox" aria-label={`Seleziona la conversazione di ${e.persona || e.da_nome || e.da || 'senza nome'}`} checked={valide.includes(e.filo)} onChange={x => setScelte(x.target.checked ? [...valide, e.filo] : valide.filter(i => i !== e.filo))} />}
+          <button type="button" className={'posta__voce' + (e.da_leggere ? ' posta__voce--nuova' : '')} onClick={() => apri({ filo: e.filo })}>
+            <span className="posta__testa"><span className="posta__da"><Fonte di={e.fonte} />{e.persona || e.da_nome || e.da || e.conto_filo || 'Senza nome'}</span><span className="tabella__meta">{quando(e.data)}</span></span>
+            {e.oggetto && <span className="posta__oggetto">{e.oggetto}</span>}
+            <span className="posta__sintesi">{e.testo}</span>
+            <span className="tags"><span className={tag(e)}>{STATO(e)}</span>{e.auto_il && <span className="tag">Risposta automatica inviata</span>}{e.con_file && <span className="tag">Con allegato</span>}{e.note > 0 && <span className="tag">{e.note === 1 ? 'Una nota' : `${e.note} note`}</span>}{e.lingua && e.lingua !== 'it' && <span className="tag">{lingua(e.lingua)}</span>}</span>
+          </button></li>))}</ul>
+    </>);
+}
+
+const Voce = ({ attiva, n, dentro, filtri, children }) => (
+  <button type="button" className={'posta__cartella' + (dentro ? ' posta__cartella--dentro' : '')} aria-current={attiva ? 'true' : undefined} onClick={() => apri({ filo: '', ...(VISTE.includes(new URLSearchParams(location.search).get('cartella')) && { cartella: '' }), ...filtri })}>
+    <span>{children}</span>{n > 0 && <span className="posta__n">{n}</span>}</button>);
+
+export default function Posta() {
+  const { org } = useOrg();
+  const { parametri } = usePercorso();
+  const puo = usePuoScrivere();
+  const d = useDati(`/org/${org.slug}/posta`, [org.slug]), imp = useDati(`/org/${org.slug}/posta/impostazioni`, [org.slug]);
+  const conn = useDati(`/org/${org.slug}/connettori`, [org.slug]);
+  useEffect(() => { const t = setInterval(d.ricarica, 60_000); return () => clearInterval(t); }, [d.ricarica]);
+  const [finestra, setFinestra] = useState(''), [aggiorna, setAggiorna] = useState('');
+  const casella = parametri.get('casella') || '', vista = parametri.get('cartella') || '', filo = parametri.get('filo');
+  const contiEmail = (conn.dati || []).filter(c => /^(google|outlook):/.test(c.tipo)).map(c => ({ canale: c.tipo.startsWith('google:') ? 'gmail' : 'outlook', conto: c.email }));
+  const ricevi = async () => { setAggiorna('…'); try { const r = await api(`/org/${org.slug}/posta/aggiorna`, { metodo: 'POST', dati: {} }); setAggiorna(r.nuovi ? `Messaggi nuovi: ${r.nuovi}.` : 'Niente di nuovo.'); d.ricarica(); } catch (e) { setAggiorna(e.message); } };
+  const salvaImp = async dati => { const x = await api(`/org/${org.slug}/posta/impostazioni`, { metodo: 'PUT', dati }); imp.ricarica(); return x; };
+  return (
+    <>
+      <Testata titolo="Inbox" sotto="Email e messaggi dell'associazione, con una risposta già pronta da approvare, e i messaggi delle app Jazz."
+        azioni={<><Link a="/impostazioni" className="btn">Caselle collegate</Link><button type="button" className="btn" onClick={ricevi} aria-busy={aggiorna === '…'}>{aggiorna === '…' ? 'Controllo…' : 'Controlla ora'}</button>
+          {puo && <><button type="button" className="btn" onClick={() => setFinestra('comunicazione')}>Comunicazione ai soci</button><button type="button" className="btn btn--primario" onClick={() => setFinestra('nuova')}>Nuova email</button></>}</>} />
+      {aggiorna && aggiorna !== '…' && <p className="brain__nota" role="status">{aggiorna}</p>}
+      <Stati stato={d} vuoto={null}>
+        {s => {
+          const collegata = contiEmail.length || s.conti.length;
+          if (!collegata && !s.fili.length && !VISTE.includes(vista)) return <div className="vuoto"><p>Nessuna casella da leggere. Collega un account Gmail o Outlook, WhatsApp o Telegram in Impostazioni, Connettori e AI.</p>
+            <div className="zona__azioni"><Link a="/impostazioni" className="btn btn--primario">Vai ai collegamenti</Link><button type="button" className="btn" onClick={() => apri({ cartella: 'tipo' })}>Risposte tipo</button><button type="button" className="btn" onClick={() => apri({ cartella: 'lingue' })}>Lingue di risposta</button></div></div>;
+          const nellaCasella = s.fili.filter(e => !casella || `${e.fonte}|${e.conto_filo}` === casella);
+          const inCartella = c => nellaCasella.filter(e => e.cartella === c[2] && (!c[4] || c[4](e)));
+          const cartella = CARTELLE.find(c => c[0] === vista) || CARTELLE[0];
+          const daFare = fn => s.fili.filter(e => e.cartella === 'rispondere' && fn(e)).length;
+          return <>
+            {!s.ai && collegata && <p className="brain__nota">I messaggi si raccolgono. Bozze e traduzioni partono quando c'è una chiave AI in Impostazioni, Connettori e AI.</p>}
+            <div className="posta">
+              <nav className="posta__nav" aria-label="Cartelle e caselle">
+                <div>{CARTELLE.map(c => <Voce key={c[0]} dentro={c[0] === 'controllate'} attiva={cartella === c && !VISTE.includes(vista)} n={inCartella(c).length} filtri={{ cartella: c[0] }}>{c[1]}</Voce>)}</div>
+                <div><p className="posta__gruppo">Caselle</p>
+                  <Voce attiva={!casella && !VISTE.includes(vista)} n={daFare(() => true)} filtri={{ casella: '' }}>Tutte insieme</Voce>
+                  {s.conti.map(c => { const k = `${c.fonte}|${c.conto}`; return <Voce key={k} dentro attiva={casella === k && !VISTE.includes(vista)} n={daFare(e => `${e.fonte}|${e.conto_filo}` === k)} filtri={{ casella: k }}><Fonte di={c.fonte} />{c.conto || NOMI[c.fonte]}</Voce>; })}</div>
+                <div><Voce attiva={vista === 'tipo'} filtri={{ cartella: 'tipo' }}>Risposte tipo</Voce><Voce attiva={vista === 'lingue'} filtri={{ cartella: 'lingue' }}>Lingue di risposta</Voce><Voce attiva={vista === 'auto'} filtri={{ cartella: 'auto' }}>Risposta automatica</Voce><Voce attiva={vista === 'filtri'} filtri={{ cartella: 'filtri' }}>Mittenti esclusi</Voce></div>
+              </nav>
+              <div className="posta__corpo">
+                {filo ? <Aperta key={filo} f={filo} ai={s.ai} onCambio={d.ricarica} />
+                  : vista === 'tipo' ? <RisposteTipo />
+                  : vista === 'lingue' ? (imp.dati && <Lingue imp={imp.dati} salva={salvaImp} />)
+                  : vista === 'auto' ? (imp.dati && <Automatica key={JSON.stringify(imp.dati.auto)} imp={imp.dati} salva={salvaImp} />)
+                  : vista === 'filtri' ? <Filtri onCambio={d.ricarica} />
+                    : <Elenco key={[vista, casella].join()} lista={inCartella(cartella)} cartella={cartella} onCambio={d.ricarica} />}
+              </div>
+            </div>
+          </>;
+        }}
+      </Stati>
+      <Finestra aperta={finestra === 'nuova'} chiudi={() => setFinestra('')} titolo="Nuova email" larga><NuovoMessaggio conti={contiEmail} chiudi={() => setFinestra('')} fatto={() => { setFinestra(''); d.ricarica(); }} /></Finestra>
+      <Finestra aperta={finestra === 'comunicazione'} chiudi={() => setFinestra('')} titolo="Comunicazione ai soci" larga><Comunicazione conti={contiEmail} chiudi={() => setFinestra('')} /></Finestra>
     </>);
 }

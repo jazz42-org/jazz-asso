@@ -105,10 +105,10 @@ export async function salvaMessaggio(db, orgId, m) {
     const coda = String(m.telefono).replace(/\D/g, '').slice(-9);
     persona = coda.length === 9 && (await db.prepare('SELECT id, telefono FROM persone WHERE org_id = ? AND telefono IS NOT NULL').bind(orgId).all()).results.find(p => p.telefono.replace(/\D/g, '').endsWith(coda));
   }
-  const r = await db.prepare(`INSERT INTO messaggi (org_id, canale, conto, filo, esterno_id, verso, da, da_nome, a, oggetto, testo, data, stato, persona_id, allegati, utente_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, datetime('now')), ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`)
+  const r = await db.prepare(`INSERT INTO messaggi (org_id, canale, conto, filo, esterno_id, verso, da, da_nome, a, oggetto, testo, data, stato, persona_id, allegati, utente_id, automatico)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, datetime('now')), ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`)
     .bind(orgId, m.canale, m.conto || '', m.filo, m.esterno_id ?? null, m.verso || 'entra', m.da ?? null, m.da_nome ?? null, m.a ?? null, m.oggetto ?? null, m.testo || '',
-      m.data ?? null, m.stato || 'ricevuto', persona?.id ?? null, JSON.stringify(m.allegati || []), m.utente_id ?? null).first();
+      m.data ?? null, m.stato || 'ricevuto', persona?.id ?? null, JSON.stringify(m.allegati || []), m.utente_id ?? null, m.automatico ? 1 : 0).first();
   return r?.id ?? null;
 }
 

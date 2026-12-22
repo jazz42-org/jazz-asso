@@ -125,45 +125,7 @@ img.spazio__logo { width: 32px; height: 32px; object-fit: contain; max-height: n
 .modulo h3 { margin: var(--space-sm) 0 0; font-size: var(--text-md, 1rem); }
 
 /* Posta */
-.schede .scheda .logo-canale { margin-right: 6px; width: 16px; height: 16px; }
-.posta { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: var(--space-md); align-items: start; margin-top: var(--space-sm); }
-.posta__elenco { border: 1px solid var(--filetto); border-radius: var(--r-md); overflow: hidden; max-height: 72vh; overflow-y: auto; }
-.posta__indietro { display: none; }
-.fili { list-style: none; margin: 0; padding: 0; }
-.filo { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: grid; grid-template-columns: 20px 1fr auto; gap: 2px var(--space-xs); padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--filetto); position: relative; }
-.filo:hover, .filo[aria-current] { background: var(--blu-tinta); }
-.filo:focus-visible { outline: 2px solid var(--blu-notte); outline-offset: -2px; }
-.filo .logo-canale { grid-row: span 2; align-self: center; }
-.filo__chi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.filo--nuovo .filo__chi { font-weight: 700; }
-.filo__quando { font-size: var(--text-xs); color: var(--inchiostro-3); }
-.filo__oggetto { grid-column: 2 / 4; font-size: var(--text-sm, .875rem); color: var(--inchiostro-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.filo__pallino { position: absolute; right: var(--space-sm); bottom: var(--space-xs); width: 8px; height: 8px; border-radius: 50%; background: var(--blu-notte); }
-[data-tema="scuro"] .filo__pallino { background: #8fb3ff; }
-.filo__testa { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; margin-bottom: var(--space-sm); }
-.filo__testa h2 { margin: 0; font-size: var(--text-lg); flex: 1 1 auto; }
-.filo__messaggi { display: grid; gap: var(--space-sm); margin-bottom: var(--space-md); }
-.messaggio { border: 1px solid var(--filetto); border-radius: var(--r-md); padding: var(--space-sm); display: grid; gap: var(--space-2xs); }
-.messaggio--nostro { background: var(--blu-tinta); }
-.messaggio--nota { background: #fbf0cf; border-style: dashed; }
-[data-tema="scuro"] .messaggio--nota { background: #3d3214; }
-.messaggio__testa { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
-.messaggio__quando { margin-left: auto; }
-.messaggio__oggetto { margin: 0; font-weight: 600; }
-.messaggio__testo { white-space: pre-wrap; overflow-wrap: anywhere; }
-.messaggio__doppio { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }
-.messaggio__traduzione { border-left: 3px solid var(--blu-notte); padding-left: var(--space-sm); color: var(--inchiostro-2); display: grid; gap: 4px; align-content: start; }
-.rispondi { display: grid; gap: var(--space-xs); border-top: 1px solid var(--filetto); padding-top: var(--space-sm); }
-.rispondi__barra { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
-.rispondi textarea { width: 100%; }
 .schede--piccole { margin: 0; }
-@media (max-width: 860px) {
-  .posta { grid-template-columns: 1fr; }
-  .posta--aperta .posta__elenco { display: none; }
-  .posta:not(.posta--aperta) .posta__filo { display: none; }
-  .posta__indietro { display: inline-flex; }
-  .messaggio__doppio { grid-template-columns: 1fr; }
-}
 
 /* Brain e PIF */
 .brain__risposta { margin-top: var(--space-lg); display: grid; gap: var(--space-sm); }

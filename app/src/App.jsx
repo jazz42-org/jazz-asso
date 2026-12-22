@@ -21,7 +21,7 @@ import './styles/accesso.css';
 const CATALOGO = 'JAZZ ———'; // il numero si assegna quando l'app esce (regola del DESIGN.md comune)
 const SEZIONI = {
   scadenze: { a: '/scadenze', nome: 'Scadenze', C: Scadenze, i: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4' },
-  posta: { a: '/posta', nome: 'Posta', C: Posta, i: 'M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5l1 2h6l1-2h5' },
+  posta: { a: '/posta', nome: 'Inbox', C: Posta, i: 'M3 6h18v13H3zM3 7l9 7 9-7' },
   rubrica: { a: '/rubrica', nome: 'Rubrica', C: Rubrica, i: 'M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14c2 .8 3 3 3 6' },
   libro: { a: '/libro', nome: 'Libro soci', C: Libro, i: 'M4 5c3-1 6-1 8 1c2-2 5-2 8-1v14c-3-1-6-1-8 1c-2-2-5-2-8-1zM12 6v14' },
   quote: { a: '/quote', nome: 'Quote', C: Quote, i: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6' },

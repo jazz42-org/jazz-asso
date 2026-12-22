@@ -55,3 +55,20 @@ export function leggiOutlook(m) {
     messaggio_id: m.internetMessageId || null, allegati: [],
     automatico: /auto-(generated|replied)/i.test(hs['auto-submitted'] || '') || /bulk|list|junk/i.test(hs.precedence || '') || !!hs['list-unsubscribe'] };
 }
+
+// Mittenti esclusi, come in JazzGrant: un indirizzo esclude quel mittente, un dominio tutti i suoi, una parola le email che l'hanno nell'oggetto.
+// Chi è tra gli ammessi entra sempre. Torna il motivo dello scarto, o null.
+export function escluso({ da, oggetto }, esclusi) {
+  const ind = String(da || '').toLowerCase().trim(), dom = ind.split('@')[1] || '', ogg = String(oggetto || '').toLowerCase();
+  const tocca = v => v.includes('@') ? ind === v : v.includes('.') ? dom === v || dom.endsWith('.' + v) : false;
+  if (esclusi.filter(e => e.tipo === 'ammetti').some(e => tocca(e.valore))) return null;
+  for (const { tipo, valore } of esclusi) if (tipo === 'blocca') {
+    if (tocca(valore)) return 'mittente';
+    if (!valore.includes('@') && !valore.includes('.') && ogg.includes(valore)) return 'parola';
+  }
+  return null;
+}
+// Cosa si può escludere: indirizzo, dominio o parola, in minuscolo.
+export const valoreEscluso = v => { const x = String(v || '').trim().toLowerCase(); return x.length >= 2 && x.length <= 200 && !/\s{2,}|[<>,;]/.test(x) ? x : null; };
+// La cartella di una conversazione: quella scelta a mano, altrimenti dall'ultimo messaggio.
+export const cartellaDi = (scelta, ultimoVerso) => scelta || (ultimoVerso === 'esce' ? 'risposte' : 'rispondere');
