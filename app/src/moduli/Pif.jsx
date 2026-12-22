@@ -67,7 +67,7 @@ export default function Pif() {
     <>
       <p className="tabella__meta">Partner Information Form per i progetti europei. Non esiste un modello ufficiale: queste sono le sezioni più usate.</p>
       {pif && <div className="azioni pif__barra">
-          <div className="schede" role="tablist">{[['en', 'English'], ['it', 'Italiano']].map(([k, n]) => <button key={k} type="button" role="tab" aria-selected={lingua === k} className="scheda" onClick={() => impostaParametro('lingua', k === 'en' ? null : k)}>{n}</button>)}</div>
+          <label className="campo campo--riga"><span className="campo__etichetta">Lingua</span><select value={lingua} onChange={e => impostaParametro('lingua', e.target.value === 'en' ? null : e.target.value)}><option value="en">English</option><option value="it">Italiano</option></select></label>
           <button type="button" className="btn" onClick={() => scarica(pif)}>Scarica</button>
           <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(testoIntero(pif))}>Copia</button>
           {puo && <button type="button" className="btn btn--primario" disabled={bozza.attesa} aria-busy={bozza.attesa} onClick={scriviBozza}>{bozza.attesa ? 'Scrivo…' : 'Bozza AI'}</button>}

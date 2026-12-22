@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { Link } from '../router.jsx';
-import { useOrg, useIo, useDati, Stati, Testata, Campo, CampoPassword, Errore, Invia, useModulo, dataBreve, Allegati } from '../ui.jsx';
+import { useOrg, useDati, Stati, Testata, Campo, CampoPassword, Errore, Invia, useModulo, dataBreve, Allegati } from '../ui.jsx';
 
 function Chiedi() {
   const { org } = useOrg();
@@ -26,7 +26,7 @@ function Chiedi() {
     </section>);
 }
 
-function Documenti() {
+export function Documenti() {
   const { org } = useOrg();
   const d = useDati(`/org/${org.slug}/documenti`, [org.slug]);
   return (
@@ -41,7 +41,7 @@ function Documenti() {
     </section>);
 }
 
-function Collegamenti() {
+export function Collegamenti() {
   const { org } = useOrg();
   const d = useDati(`/org/${org.slug}/collegamenti`, [org.slug]);
   const m = useModulo({ nome: '', url: '', chiave: '' }, async v => { await api(`/org/${org.slug}/collegamenti`, { metodo: 'POST', dati: v }); m.setV({ nome: '', url: '', chiave: '' }); d.ricarica(); });
@@ -64,7 +64,7 @@ function Collegamenti() {
 }
 
 
-function Carica() {
+export function Carica() {
   return (
     <section className="foglio">
       <h2>Carica documenti</h2>
@@ -74,13 +74,12 @@ function Carica() {
 }
 
 export default function Memoria() {
-  const admin = useIo()?.ruolo === 'admin';
   return (
     <>
       <Testata titolo="Memoria" sotto="Documenti e conoscenze dell'ente, da interrogare in italiano semplice." />
       <Chiedi />
       <Carica />
       <Documenti />
-      {admin && <Collegamenti />}
+      <p className="tabella__meta">Statuto, logo, app Jazz collegate e PIF sono in <Link a="/ente?vista=documenti">Ente</Link>.</p>
     </>);
 }

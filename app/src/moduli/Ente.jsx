@@ -2,8 +2,10 @@
 import { api } from '../api.js';
 import { vai, usePercorso, impostaParametro } from '../router.jsx';
 import Pif from './Pif.jsx';
+import { Carica, Documenti, Collegamenti } from './Memoria.jsx';
 import { useState } from 'react';
-import { useOrg, Testata, Campo, useModulo, Errore, Invia, usePuoScrivere, Logo, Allegati, caricaFile } from '../ui.jsx';
+import { useOrg, useIo, Testata, Campo, useModulo, Errore, Invia, usePuoScrivere, Logo, Allegati, caricaFile } from '../ui.jsx';
+import { Link } from '../router.jsx';
 
 const TIPI = [
   ['informale', 'Gruppo informale', 'Comitato o gruppo non registrato: rubrica, soci, quote, riunioni.'],
@@ -12,12 +14,13 @@ const TIPI = [
   ['ets_asd', 'ETS e ASD insieme', 'Tutte e due le parti.'],
 ];
 
-function ModuloEnte({ iniziali, invia, bottone }) {
+function ModuloEnte({ iniziali, invia, bottone, titolo }) {
   const m = useModulo({ tipo: 'informale', chiusura: '12-31', cinque_mille: 'no', ...iniziali }, invia);
   const puo = usePuoScrivere();
   const ets = ['ets', 'ets_asd'].includes(m.v.tipo), asd = ['asd', 'ets_asd'].includes(m.v.tipo);
   return (
     <form className="foglio modulo" onSubmit={m.manda}>
+      {titolo && <h2 className="sezione__titolo">{titolo}</h2>}
       <fieldset disabled={!puo} className="modulo">
         <Campo etichetta="Nome dell'ente"><input {...m.campo('nome', { required: true, maxLength: 200 })} /></Campo>
         <Campo etichetta="Città"><input {...m.campo('citta', { maxLength: 100 })} /></Campo>
@@ -37,23 +40,39 @@ function ModuloEnte({ iniziali, invia, bottone }) {
     </form>);
 }
 
+// Come la pagina Organizzazione di JazzGrant: cambio ente, titolo con logo, quattro schede.
+const VISTE = [['anagrafica', 'Anagrafica'], ['documenti', 'Documenti e memoria'], ['collegamenti', 'Collegamenti'], ['pif', 'PIF']];
 export default function Ente() {
-  const { org, elenco } = useOrg();
-  const vista = usePercorso().parametri.get('vista') === 'pif' ? 'pif' : 'dati';
+  const { org, elenco, scegli } = useOrg();
+  const admin = useIo()?.ruolo === 'admin';
+  const p = usePercorso().parametri.get('vista');
+  const vista = VISTE.some(([k]) => k === p) ? p : 'anagrafica';
+  const tutte = elenco.dati || [];
+  const apri = k => { impostaParametro('lingua', ''); impostaParametro('vista', k === 'anagrafica' ? '' : k); };
   return (
     <>
-      <Testata titolo={org.nome} sotto="I dati dell'ente. Cambiando il tipo cambiano i moduli nella barra a sinistra." />
-      <div className="schede" role="tablist">
-        {[['dati', "Dati dell'ente"], ['pif', 'PIF']].map(([k, n]) => <button key={k} type="button" role="tab" className="scheda" aria-selected={vista === k} onClick={() => { impostaParametro('lingua', ''); impostaParametro('vista', k === 'dati' ? '' : k); }}>{n}</button>)}
+      {tutte.length > 1 && <nav className="cambia-ente" aria-label="Cambia ente">{tutte.map(x =>
+        <a key={x.id} href={`/ente${vista === 'anagrafica' ? '' : '?vista=' + vista}`} aria-current={x.slug === org.slug ? 'page' : undefined} onClick={e => { e.preventDefault(); scegli(x.slug); }}><Logo org={x} />{x.nome}</a>)}</nav>}
+      <Testata titolo={<><Logo org={org} className="logo--titolo" />{org.nome}</>} sotto={[TIPI.find(([k]) => k === org.tipo)?.[1], org.citta].filter(Boolean).join(', ')}
+        azioni={admin && <Link a="/ente/nuovo" className="btn">Aggiungi un altro ente</Link>} />
+      <div className="schede" role="tablist" aria-label="Viste dell'ente">
+        {VISTE.map(([k, n]) => <button key={k} type="button" role="tab" className="scheda" aria-selected={vista === k} onClick={() => apri(k)}>{n}</button>)}
       </div>
-      {vista === 'pif' ? <Pif /> : <>
-      <ModuloEnte iniziali={org} bottone="Salva" invia={async v => { await api(`/org/${org.slug}`, { metodo: 'PUT', dati: v }); elenco.ricarica(); }} />
-      <section className="foglio modulo"><h2 className="sezione__titolo">Logo</h2><CaricaLogo /></section>
-      <section className="foglio modulo"><h2 className="sezione__titolo">Statuto e atto costitutivo</h2>
-        <p className="tabella__meta">Lo statuto in vigore. Chi lo cerca con Cerca lo trova anche dentro il testo.</p>
-        <Allegati ambito="statuto" titolo="Statuto" vuoto="Nessuno statuto caricato." />
-        <Allegati ambito="ente" titolo="Altri documenti dell'ente" vuoto="Nessun documento." /></section>
+      {vista === 'anagrafica' && <>
+        <section className="foglio modulo"><h2 className="sezione__titolo">Logo</h2><CaricaLogo /></section>
+        <ModuloEnte key={org.slug} iniziali={org} titolo="Dati dell'ente" bottone="Salva" invia={async v => { await api(`/org/${org.slug}`, { metodo: 'PUT', dati: v }); elenco.ricarica(); }} />
       </>}
+      {vista === 'documenti' && <>
+        <section className="foglio modulo"><h2 className="sezione__titolo">Statuto e atto costitutivo</h2>
+          <p className="tabella__meta">Lo statuto in vigore. L'AI lo usa per le bozze delle risposte e Cerca lo trova anche dentro il testo.</p>
+          <Allegati ambito="statuto" titolo="Statuto" vuoto="Nessuno statuto caricato." />
+          <Allegati ambito="ente" titolo="Atto costitutivo e altri documenti dell'ente" vuoto="Nessun documento." /></section>
+        <Carica />
+        <Documenti />
+        <p className="tabella__meta">Per fare domande ai documenti apri <Link a="/memoria">Memoria</Link>.</p>
+      </>}
+      {vista === 'collegamenti' && (admin ? <Collegamenti /> : <div className="vuoto"><p>Le app Jazz collegate le gestisce l'amministratore.</p></div>)}
+      {vista === 'pif' && <Pif />}
     </>);
 }
 
