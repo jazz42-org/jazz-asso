@@ -1,6 +1,20 @@
 # JazzAsso
 
-Gestionale open source per associazioni: rubrica, libro soci, quote con ricevute, organi e verbali, volontari, sport e scadenze di legge (RUNTS, Registro attività sportive, 5 per mille). Fa parte di [Jazz42](https://jazz42.org). Licenza MIT.
+Gestionale open source per associazioni: rubrica, libro soci, quote con ricevute, organi e verbali, volontari, sport (tessere, certificati medici, strutture e locazioni), scadenze di legge (RUNTS, Registro attività sportive, 5 per mille), Inbox condivisa e Memoria dei documenti. Fa parte di [Jazz42](https://jazz42.org). Licenza MIT.
+
+## Cosa fa
+
+| Sezione | In breve |
+|---|---|
+| Scadenze | calcolate da regole scritte in `logica/scadenze.js`, ognuna con il link alla norma |
+| Rubrica, Libro soci, Quote | persone con ruoli e consensi, importazione CSV, libro soci che non si cancella, ricevute PDF numerate |
+| Organi e verbali, Volontari | cariche con date, verbali bloccati dopo l'approvazione, registro dei volontari e polizze |
+| Sport | tessere e certificati medici; strutture e locazioni con fine dell'accordo e disdetta |
+| Inbox | Gmail, Outlook, WhatsApp, Telegram e le altre app Jazz in un posto solo: cartelle, sintesi e bozza dell'AI, traduzione accanto, editor con formattazione, firma, risposta automatica, mittenti esclusi. Niente parte senza "Approva e invia" |
+| Memoria | domande ai documenti dell'ente, con le fonti |
+| Ente | anagrafica, documenti, app collegate, PIF |
+
+L'AI è facoltativa: ogni associazione mette la sua chiave (Claude, OpenAI, Gemini, OpenRouter o un servizio compatibile) in Impostazioni, cifrata nel database.
 
 Serve a gruppi informali, APS, ODV e altri ETS, ASD e SSD: il tipo di ente decide quali moduli e scadenze compaiono.
 
@@ -39,15 +53,38 @@ Authorization: Bearer <chiave creata in Impostazioni>
 
 Risponde con `versione`, `ente` e `persone` (id, nome, cognome, email, telefono, ruoli, consensi, aggiornata). Codice fiscale, data di nascita e indirizzo non escono mai.
 
-## Pubblicare su Cloudflare
+## Pubblicare su Cloudflare (fai da te)
 
-1. `npx wrangler d1 create jazzasso` e copia il `database_id` in `wrangler.jsonc`.
-2. `npx wrangler d1 migrations apply jazzasso --remote`
-3. `npm run build && npx wrangler deploy`
+Workers e D1 rientrano nel piano gratuito. R2, dove vanno i file, ha una quota gratuita ma Cloudflare chiede di attivarlo dal pannello (con un metodo di pagamento) prima di creare il primo bucket.
+
+1. `npx wrangler login`
+2. `npx wrangler d1 create jazzasso` e copia il `database_id` in `wrangler.jsonc`.
+3. `npx wrangler r2 bucket create jazzasso-file`
+4. `npx wrangler secret put SEGRETO`: una frase casuale di almeno 32 caratteri. Cifra chiavi e token dei collegamenti: se la perdi, vanno ricollegati.
+5. `npx wrangler d1 migrations apply jazzasso --remote`
+6. `npm run build && npx wrangler deploy`
+7. Apri l'indirizzo che ti dà wrangler: il primo account che crei diventa amministratore.
+
+Per aggiornare: `git pull`, poi i passi 5 e 6.
+
+### Collegamenti facoltativi
+
+| Cosa | Segreti del Worker | Indirizzo di ritorno da registrare |
+|---|---|---|
+| Gmail, Drive, Calendar | `GOOGLE_ID`, `GOOGLE_SEGRETO` (progetto Google Cloud, client OAuth web) | `https://<tuo-indirizzo>/api/google/ritorno` |
+| Outlook | `MS_ID`, `MS_SEGRETO` (app registrata in Microsoft Entra) | `https://<tuo-indirizzo>/api/microsoft/ritorno` |
+| Telegram, WhatsApp | nessuno: il token si mette in Impostazioni | il webhook lo imposta JazzAsso |
+
+In locale gli stessi valori vanno in `.dev.vars` (mai nel repo). La posta si controlla ogni 5 minuti con un Cron del Worker.
+
+## Inbox unica con le altre app Jazz
+
+Il protocollo è in [PROTOCOLLO-POSTA.md](PROTOCOLLO-POSTA.md).
 
 ## Limiti di questa versione
 
 - Niente pagamenti online, app per i soci, contabilità o rendiconto.
 - Niente invio automatico al RUNTS o al Registro sportivo: JazzAsso ricorda e prepara, la persona deposita.
 - Le scadenze avvisano solo dentro l'app, non per email.
+- Un'installazione segue un ente alla volta nell'Inbox: non c'è la vista di più enti insieme.
 - Non è una consulenza: le regole vanno ricontrollate sulle fonti indicate.
