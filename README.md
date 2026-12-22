@@ -1,6 +1,6 @@
 # JazzAsso
 
-Gestionale open source per associazioni: rubrica, libro soci, quote con ricevute, organi e verbali, volontari, sport (tessere, certificati medici, strutture e locazioni), scadenze di legge (RUNTS, Registro attività sportive, 5 per mille), Inbox condivisa e Memoria dei documenti. Fa parte di [Jazz42](https://jazz42.org). Licenza MIT.
+Gestionale open source per associazioni: rubrica, libro soci, quote con ricevute, organi e verbali, volontari, sport (tessere, certificati medici, strutture e locazioni), scadenze di legge (RUNTS, Registro attività sportive, 5 per mille), Inbox condivisa e Memoria dei documenti. Fa parte di [Jazz42](https://jazz42.org). Licenza MIT; i font inclusi (Instrument Sans, IBM Plex Mono) hanno la loro licenza OFL, in `app/public/fonts/`.
 
 ## Cosa fa
 

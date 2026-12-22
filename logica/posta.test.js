@@ -22,11 +22,11 @@ test('lettura di un messaggio Gmail e regole della risposta automatica', () => {
       { mimeType: 'application/pdf', filename: 'certificat.pdf', body: { attachmentId: 'att1', size: 900 } }] } });
   assert.equal(g.da, 'pierre@exemple.fr'); assert.equal(g.da_nome, 'Pierre Faux'); assert.equal(g.filo, 'gmail:t1');
   assert.equal(g.testo, 'Bonjour, je voudrais m\'inscrire.'); assert.equal(g.allegati[0].nome, 'certificat.pdf'); assert.equal(g.automatico, false);
-  assert.equal(leggiGmail({ id: 'x', threadId: 'y', internalDate: '0', payload: { mimeType: 'text/html', headers: [{ name: 'From', value: 'x@y.it' }], body: { data: b64url(new TextEncoder().encode('Riga 1<br>Riga &amp; 2')) } } }).testo, 'Riga 1\nRiga & 2');
+  assert.equal(leggiGmail({ id: 'x', threadId: 'y', internalDate: '0', payload: { mimeType: 'text/html', headers: [{ name: 'From', value: 'x@esempio.it' }], body: { data: b64url(new TextEncoder().encode('Riga 1<br>Riga &amp; 2')) } } }).testo, 'Riga 1\nRiga & 2');
   assert.equal(rispondereDaSoli({ primoDelFilo: true, automatico: false, da: 'pierre@exemple.fr', nostri: ['segreteria@esempio.it'] }), true);
   assert.equal(rispondereDaSoli({ primoDelFilo: false, automatico: false, da: 'pierre@exemple.fr' }), false);
   assert.equal(rispondereDaSoli({ primoDelFilo: true, automatico: true, da: 'pierre@exemple.fr' }), false);
-  assert.equal(rispondereDaSoli({ primoDelFilo: true, automatico: false, da: 'no-reply@banca.it' }), false);
+  assert.equal(rispondereDaSoli({ primoDelFilo: true, automatico: false, da: 'no-reply@banca.example' }), false);
   assert.equal(rispondereDaSoli({ primoDelFilo: true, automatico: false, da: 'Segreteria@esempio.it', nostri: ['segreteria@esempio.it'] }), false);
 });
 
@@ -41,13 +41,13 @@ test('lettura di un messaggio Outlook', () => {
 
 test('inbox: mittenti esclusi e cartelle come JazzGrant', async () => {
   const { escluso, valoreEscluso, cartellaDi } = await import('./posta.js');
-  const es = [{ tipo: 'blocca', valore: 'promo.example' }, { tipo: 'blocca', valore: 'x@spam.it' }, { tipo: 'blocca', valore: 'offerta' }, { tipo: 'ammetti', valore: 'amico@promo.example' }];
+  const es = [{ tipo: 'blocca', valore: 'promo.example' }, { tipo: 'blocca', valore: 'x@spam.example' }, { tipo: 'blocca', valore: 'offerta' }, { tipo: 'ammetti', valore: 'amico@promo.example' }];
   assert.equal(escluso({ da: 'news@promo.example' }, es), 'mittente');
   assert.equal(escluso({ da: 'a@mail.promo.example' }, es), 'mittente');
   assert.equal(escluso({ da: 'amico@promo.example' }, es), null, 'gli ammessi entrano sempre');
-  assert.equal(escluso({ da: 'X@Spam.it' }, es), 'mittente');
-  assert.equal(escluso({ da: 'p@ok.it', oggetto: 'Grande OFFERTA' }, es), 'parola');
-  assert.equal(escluso({ da: 'p@ok.it', oggetto: 'Iscrizione' }, es), null);
+  assert.equal(escluso({ da: 'X@Spam.example' }, es), 'mittente');
+  assert.equal(escluso({ da: 'p@esempio.it', oggetto: 'Grande OFFERTA' }, es), 'parola');
+  assert.equal(escluso({ da: 'p@esempio.it', oggetto: 'Iscrizione' }, es), null);
   assert.equal(valoreEscluso(' Esempio.IT '), 'esempio.it'); assert.equal(valoreEscluso('a'), null); assert.equal(valoreEscluso('<x>'), null);
   assert.equal(cartellaDi(null, 'esce'), 'risposte'); assert.equal(cartellaDi(null, 'entra'), 'rispondere'); assert.equal(cartellaDi('archiviate', 'entra'), 'archiviate');
 });
@@ -66,11 +66,11 @@ test('inbox come JazzGrant: email in HTML, notifiche, pubblicità, parti da comp
   assert.match(conAllegato, /multipart\/mixed; boundary="C"[\s\S]*--C\r\nContent-Type: multipart\/alternative[\s\S]*--Ca--[\s\S]*--C--/);
   // Notifiche e newsletter dalle intestazioni, pubblicità dalle etichette di Gmail.
   const g = (headers, labelIds = []) => leggiGmail({ id: '1', threadId: 't', internalDate: '0', labelIds, payload: { headers, mimeType: 'text/plain', body: { data: '' } } });
-  assert.equal(g([{ name: 'From', value: 'noreply@banca.it' }]).automatico, true);
-  assert.equal(g([{ name: 'From', value: 'x@lista.it' }, { name: 'List-Id', value: 'soci' }]).automatico, true);
+  assert.equal(g([{ name: 'From', value: 'noreply@banca.example' }]).automatico, true);
+  assert.equal(g([{ name: 'From', value: 'x@lista.example' }, { name: 'List-Id', value: 'soci' }]).automatico, true);
   assert.equal(g([{ name: 'From', value: 'anna@esempio.it' }, { name: 'Auto-Submitted', value: 'no' }]).automatico, false);
-  assert.equal(g([{ name: 'From', value: 'promo@negozio.it' }], ['CATEGORY_PROMOTIONS']).pubblicita, true);
-  assert.equal(leggiOutlook({ from: { emailAddress: { address: 'avvisi@servizio.it' } }, internetMessageHeaders: [{ name: 'Precedence', value: 'bulk' }] }).automatico, true);
+  assert.equal(g([{ name: 'From', value: 'promo@negozio.example' }], ['CATEGORY_PROMOTIONS']).pubblicita, true);
+  assert.equal(leggiOutlook({ from: { emailAddress: { address: 'avvisi@servizio.example' } }, internetMessageHeaders: [{ name: 'Precedence', value: 'bulk' }] }).automatico, true);
   assert.equal(ammesso('Anna@esempio.it', [{ tipo: 'ammetti', valore: 'anna@esempio.it' }]), true);
   // Parti da completare: con una parola dentro, non i numeri tra parentesi.
   assert.deepEqual(daCompletare('Ci vediamo [da completare: orario], nota [1].'), ['[da completare: orario]']);

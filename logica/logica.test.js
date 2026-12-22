@@ -155,7 +155,7 @@ test('CSV: punto e virgola di Excel, virgolette, date italiane, errori per riga'
   assert.equal(persone[1].nome, 'Bruno; detto "Bru"');
   assert.equal(persone[1].ruolo, 'contatto');
   assert.deepEqual(errori, ['Riga 4: manca il nome.', 'Riga 5: email non valida.', 'Riga 6: data di nascita non valida.', 'Riga 7: ruolo "capo" sconosciuto (socio, volontario, tesserato, contatto).']);
-  assert.match(personeDaCsv('email\na@b.it').errori[0], /colonna/);
+  assert.match(personeDaCsv('email\na@esempio.it').errori[0], /colonna/);
 });
 
 import { validaProprieta, validaValori, chiaveRuolo } from './proprieta.js';
