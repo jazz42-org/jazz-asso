@@ -10,6 +10,7 @@ export const ESTENSIONI = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', eml: 'message/rfc822',
 };
 export const MAX_FILE = 20 * 1024 * 1024;
+export const MAX_SCOMPATTATO = 10 * 1024 * 1024;
 export const estensione = nome => (String(nome).match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
 export const mimeDi = nome => ESTENSIONI[estensione(nome)] || null;
 
@@ -38,14 +39,22 @@ export async function apriZip(byte) {
       const dati = b.subarray(inizio, inizio + e.compresso);
       if (e.metodo === 0) return leggi(dati);
       if (e.metodo !== 8) return null;
-      return leggi(new Uint8Array(await new Response(new Blob([dati]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+      // Al massimo MAX_SCOMPATTATO: un file piccolo molto compresso (bomba zip) non riempie la memoria del Worker.
+      const pezzi = [], r = new Blob([dati]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(); let tot = 0;
+      for (let x; !(x = await r.read()).done;) { tot += x.value.length; if (tot > MAX_SCOMPATTATO) { await r.cancel(); throw new Error('File scompattato troppo grande.'); } pezzi.push(x.value); }
+      const out = new Uint8Array(tot); let i = 0; for (const p of pezzi) { out.set(p, i); i += p.length; }
+      return leggi(out);
     },
   };
 }
 
-const entita = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&amp;/g, '&');
+const entita = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => +n > 0 && +n <= 0x10ffff ? String.fromCodePoint(+n) : '').replace(/&amp;/g, '&');
 // Da XML a righe di testo: i paragrafi e le righe di tabella vanno a capo.
 const xmlTesto = (x, aCapo, sep = '') => entita(x.replace(aCapo, '\n').replace(/<[^>]+>/g, sep)).replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+// I pezzi che iniziano con "apre" e finiscono al primo "chiude" (o alla fine): in tempo lineare.
+const dentro = (x, apre, chiude) => x.split(apre).slice(1).map(s => { const i = s.indexOf(chiude); return i < 0 ? s : s.slice(0, i); });
+const tra = (x, a, b) => { const i = x.indexOf(a); if (i < 0) return null; const j = x.indexOf(b, i + a.length); return j < 0 ? null : x.slice(i + a.length, j); };
 
 async function office(byte, est) {
   const z = await apriZip(byte);
@@ -55,12 +64,13 @@ async function office(byte, est) {
     return (await Promise.all(slide.map(n => z.testo(n)))).map(x => xmlTesto(x, /<\/a:p>/g)).join('\n\n');
   }
   if (est === 'xlsx') {
-    const condivise = [...(await z.testo('xl/sharedStrings.xml') || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => entita(m[1].replace(/<[^>]+>/g, '')));
+    const condivise = dentro(await z.testo('xl/sharedStrings.xml') || '', /<si>/, '</si>').map(s => entita(s.replace(/<[^>]+>/g, '')));
     const fogli = z.nomi.filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort();
     const righe = [];
-    for (const f of fogli) for (const r of (await z.testo(f)).matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
-      righe.push([...r[1].matchAll(/<c([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map(([, a, dentro = '']) => {
-        const val = dentro.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? dentro.match(/<t[^>]*>([\s\S]*?)<\/t>/)?.[1] ?? '';
+    for (const f of fogli) for (const riga of dentro(await z.testo(f), /<row(?=[\s>])/, '</row>')) {
+      righe.push(dentro(riga, /<c(?=[\s>/])/, '</c>').map(cella => {
+        const fine = cella.indexOf('>'), a = cella.slice(0, fine), corpo = a.endsWith('/') ? '' : cella.slice(fine + 1);
+        const val = tra(corpo, '<v>', '</v>') ?? tra(corpo.replace(/<t[^>]*>/, '<t>'), '<t>', '</t>') ?? '';
         return /t="s"/.test(a) ? condivise[+val] ?? '' : entita(val);
       }).join('\t'));
     }

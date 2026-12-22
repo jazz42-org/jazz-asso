@@ -9,7 +9,9 @@ import { chiediAi, salvaMessaggio } from './connettori.js';
 const opzioni = org => JSON.parse(org.opzioni || '{}');
 const contesto = (orgId, cid) => `org:${orgId}:collegamento:${cid}`;
 // shortcut: carica in memoria tutti i testi dell'ente; oltre qualche centinaio di documenti serve un indice (FTS5 o Vectorize).
-const testiDi = async (db, orgId) => (await db.prepare("SELECT id, nome, ambito, testo FROM documenti WHERE org_id = ? AND length(coalesce(testo, '')) > 20 ORDER BY creato DESC LIMIT 400").bind(orgId).all()).results;
+const PRIVATI = ['persona', 'pagamento', 'sport', 'posta', 'carica'];
+// I primi 200.000 caratteri di ogni documento: centinaia di documenti grandi stanno comunque nella memoria del Worker.
+const testiDi = async (db, orgId) => (await db.prepare("SELECT id, nome, ambito, substr(testo, 1, 200000) AS testo FROM documenti WHERE org_id = ? AND length(coalesce(testo, '')) > 20 ORDER BY creato DESC LIMIT 400").bind(orgId).all()).results;
 
 // Chiamata a un'app collegata, con la sua chiave. 5 secondi al massimo.
 export async function chiamaApp(env, orgId, c, percorso, dati) {
@@ -69,10 +71,10 @@ rotta('POST', '/api/org/:slug/brain/chiedi', 'org', async ({ env, db, org, corpo
   return { risposta, modello, fonti: fonti.map((f, i) => ({ n: i + 1, id: f.id || null, nome: f.nome, app: f.app || null, ambito: f.ambito || null, estratto: f.testo.slice(0, 300) })) };
 });
 
-// Quello che le altre app Jazz leggono: solo i pezzi migliori, mai i dati delle persone (rubrica e libro soci restano qui).
+// Quello che le altre app Jazz leggono: solo i pezzi migliori, mai i documenti delle persone, dei pagamenti, delle cariche e della posta.
 rotta('GET', '/api/v1/brain/cerca', 'app', async ({ db, org, url }) => {
   const q = testo(url.searchParams.get('q'), 'q', { obbligatorio: true, max: 1000 });
-  const docs = (await testiDi(db, org.id)).filter(d => !['persona', 'pagamento', 'sport', 'posta'].includes(d.ambito));
+  const docs = (await testiDi(db, org.id)).filter(d => !PRIVATI.includes(d.ambito));
   return { ente: org.nome, pezzi: migliori(docs, q, 5).map(p => ({ nome: p.nome, testo: p.testo })) };
 }, { ambito: 'memoria' });
 

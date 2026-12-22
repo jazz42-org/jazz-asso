@@ -6,6 +6,7 @@ import { pulisciHtml, testoDi, daTesto } from '../../logica/html.js';
 import { leggiConnettore, tokenGoogle, tokenOutlook, chiediAi, salvaMessaggio } from './connettori.js';
 import { nomeCompleto } from './asso.js';
 
+const MAX_COMUNICAZIONE = 40, MAX_NUOVI = 10; // limiti per stare nelle 50 richieste esterne del piano gratuito Cloudflare
 export const CANALI = ['gmail', 'outlook', 'telegram', 'whatsapp', 'jazz', 'app'];
 const GRAPH_MS = 'https://graph.microsoft.com/v1.0/me';
 const b64 = byte => { let s = ''; for (let i = 0; i < byte.length; i += 0x8000) s += String.fromCharCode(...byte.subarray(i, i + 0x8000)); return btoa(s); };
@@ -28,7 +29,16 @@ async function documentiDa(env, db, orgId, ids = []) {
 // La firma delle email, come in JazzGrant: quella che l'indirizzo ha in Gmail, una scritta in JazzAsso, o nessuna. La scelta si ricorda per indirizzo.
 // Outlook non dà le sue firme alle app: lì si sceglie tra quella scritta qui e nessuna.
 const inHtml = s => String(s).replace(/[&<>"]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[x]).replace(/\r?\n/g, '<br>\n');
+// Le firme di Gmail si rileggono al massimo ogni 5 minuti: un invio a 40 persone non le chiede 40 volte.
+const firmeLette = new Map();
 async function firmeGmail(env, db, org, conto) {
+  const k = `${org.id}:${conto}`, x = firmeLette.get(k);
+  if (x && x.scade > Date.now()) return x.firme;
+  const firme = await firmeGmailNuove(env, db, org, conto);
+  firmeLette.set(k, { firme, scade: Date.now() + 5 * 6e4 });
+  return firme;
+}
+async function firmeGmailNuove(env, db, org, conto) {
   const r = await fetch(`${GMAIL}/settings/sendAs`, { headers: { authorization: 'Bearer ' + await tokenGoogle(env, db, org.id, conto) } }).then(x => x.json());
   if (r.error) throw new Errore(`Gmail non dà le firme: ${r.error.message}`, 502);
   return (r.sendAs || []).filter(s => testoDi(s.signature || '') || /<img\b/i.test(s.signature || '')).map(s => ({ id: 'gmail:' + s.sendAsEmail.toLowerCase(), indirizzo: s.sendAsEmail, html: pulisciHtml(s.signature) }));
@@ -122,7 +132,8 @@ export async function dopoArrivo(env, db, org, mid, { automatico = false, pubbli
   await db.prepare('UPDATE fili SET bozza = NULL, bozza_it = NULL, bozza_lingua = NULL, bozza_allegati = ? WHERE org_id = ? AND filo = ?').bind('[]', org.id, m.filo).run();
   if (automatico) return segna(db, org.id, m.filo, { cartella: 'altra' });
   // Con una chiave AI: sintesi per l'elenco, pubblicità tra le Scartate, notifiche e ringraziamenti in "Altra corrispondenza". Senza, tutto in "Da rispondere".
-  const s = await chiediAi(env, db, org, { sistema: SMISTA, testo: `Da: ${m.da_nome || ''} <${m.da || ''}>\nOggetto: ${m.oggetto || ''}\n\n${String(m.testo).slice(0, 8000)}` })
+  // Solo email: in chat newsletter e pubblicità non arrivano, e chiunque scriva al bot non deve poter far spendere l'AI all'ente.
+  const s = (m.canale === 'gmail' || m.canale === 'outlook') && await chiediAi(env, db, org, { sistema: SMISTA, testo: `Da: ${m.da_nome || ''} <${m.da || ''}>\nOggetto: ${m.oggetto || ''}\n\n${String(m.testo).slice(0, 8000)}` })
     .then(r => validaSmista(JSON.parse(r.testo.slice(r.testo.indexOf('{'), r.testo.lastIndexOf('}') + 1))), () => null);
   if (s?.sintesi) await db.prepare('UPDATE messaggi SET sintesi = ? WHERE id = ?').bind(s.sintesi, mid).run();
   if (s?.pubblicita && !fidato) return segna(db, org.id, m.filo, { cartella: 'scartate', motivo: 'pubblicita' });
@@ -131,12 +142,13 @@ export async function dopoArrivo(env, db, org, mid, { automatico = false, pubbli
   const auto = opzioni(org).auto;
   if (!auto?.attiva || !auto.it) return;
   const nostri = (await db.prepare("SELECT pubblico FROM connettori WHERE org_id = ? AND (tipo LIKE 'google:%' OR tipo LIKE 'outlook:%')").bind(org.id).all()).results.map(r => JSON.parse(r.pubblico).email);
-  if (!rispondereDaSoli({ primoDelFilo: true, automatico, da: m.da, nostri })) return;
-  const recente = await db.prepare("SELECT 1 FROM messaggi WHERE org_id = ? AND verso = 'esce' AND a = ? AND automatico = 1 AND data > datetime('now', '-7 days')").bind(org.id, m.da).first();
+  const { n } = await db.prepare("SELECT count(*) AS n FROM messaggi WHERE org_id = ? AND filo = ? AND verso = 'entra'").bind(org.id, m.filo).first();
+  if (!rispondereDaSoli({ primoDelFilo: n === 1, automatico, da: m.da, nostri })) return;
+  const recente = await db.prepare("SELECT 1 FROM messaggi WHERE org_id = ? AND verso = 'esce' AND lower(a) = lower(?) AND automatico = 1 AND data > datetime('now', '-7 days')").bind(org.id, m.da).first();
   if (recente) return;
   // shortcut: la lingua si conosce solo dopo la traduzione; finché manca, il testo per le altre lingue va sotto quello italiano.
   const testoAuto = auto.altre ? `${auto.it}\n\n---\n\n${auto.altre}` : auto.it;
-  const id = await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: m.oggetto && `Re: ${m.oggetto.replace(/^re:\s*/i, '')}`, testo: testoAuto, filo: m.filo }).catch(e => console.error('[risposta automatica]', e.message));
+  const id = await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: `Abbiamo ricevuto il tuo messaggio, ${org.nome}`, testo: testoAuto, filo: m.filo }).catch(e => console.error('[risposta automatica]', e.message));
   // segnata automatica: non conta come risposta, il filo resta "Da rispondere"
   if (id) await db.prepare('UPDATE messaggi SET automatico = 1 WHERE id = ?').bind(id).run();
 }
@@ -151,6 +163,7 @@ export async function sincronizzaGmail(env, db, org, conto) {
     const g = leggiGmail(await fetch(`${GMAIL}/messages/${gid}?format=full`, { headers: h }).then(r => r.json()));
     const mid = await salvaMessaggio(db, org.id, { canale: 'gmail', conto, ...g, email: g.da, allegati: g.allegati.map(a => ({ ...a, conto })) });
     if (mid) { nuovi++; await dopoArrivo(env, db, org, mid, { automatico: g.automatico, pubblicita: g.pubblicita }); }
+    if (nuovi >= MAX_NUOVI) break; // gli altri al prossimo giro
   }
   return nuovi;
 }
@@ -167,6 +180,7 @@ export async function sincronizzaOutlook(env, db, org, conto) {
       .map(a => ({ nome: a.name, mime: a.contentType, id: a.id, byte: a.size, conto }));
     const mid = await salvaMessaggio(db, org.id, { canale: 'outlook', conto, ...o, email: o.da });
     if (mid) { nuovi++; await dopoArrivo(env, db, org, mid, { automatico: o.automatico, pubblicita: o.pubblicita }); }
+    if (nuovi >= MAX_NUOVI) break;
   }
   return nuovi;
 }
@@ -339,7 +353,7 @@ rotta('POST', '/api/org/:slug/posta/filo/:f/bozza', 'scrive', async ({ env, db, 
   const lingue = opzioni(org).lingue_posta || ['it'];
   const firma = (m.canale === 'gmail' || m.canale === 'outlook') && await firmaPer(env, db, org, m.canale, m.conto);
   const filo = (await db.prepare('SELECT verso, da_nome, testo FROM messaggi WHERE org_id = ? AND filo = ? AND canale != ? ORDER BY data DESC LIMIT 6').bind(org.id, m.filo, 'jazz').all()).results.reverse();
-  const docs = (await db.prepare("SELECT id, nome, ambito FROM documenti WHERE org_id = ? AND ambito IN ('ente', 'statuto', 'quote', 'verbale') ORDER BY creato DESC LIMIT 40").bind(org.id).all()).results;
+  const docs = (await db.prepare("SELECT id, nome, ambito FROM documenti WHERE org_id = ? AND ambito IN ('ente', 'statuto', 'quote') ORDER BY creato DESC LIMIT 40").bind(org.id).all()).results;
   const statuto = (await db.prepare("SELECT testo FROM documenti WHERE org_id = ? AND ambito = 'statuto' AND testo IS NOT NULL ORDER BY creato DESC LIMIT 1").bind(org.id).first())?.testo;
   const tipo = (await db.prepare('SELECT nome, testo FROM risposte_tipo WHERE org_id = ? LIMIT 20').bind(org.id).all()).results;
   const sistema = `Sei la segreteria di ${org.nome}, un'associazione italiana. Scrivi la risposta all'ultimo messaggio ricevuto: nella lingua di chi scrive se è tra queste: ${lingue.join(', ')}; altrimenti in ${lingue[0]}.
@@ -382,8 +396,8 @@ rotta('POST', '/api/org/:slug/posta/comunicazione', 'scrive', async ({ env, db, 
     AND EXISTS (SELECT 1 FROM consensi c WHERE c.persona_id = p.id AND c.tipo = 'comunicazioni' AND c.dato = 1)
     AND (?2 = 'tutti' OR (?2 = 'socio' AND EXISTS (SELECT 1 FROM libro_soci l WHERE l.persona_id = p.id AND l.recesso IS NULL)) OR EXISTS (SELECT 1 FROM ruoli r WHERE r.persona_id = p.id AND r.ruolo = ?2))`).bind(org.id, ruolo).all();
   if (corpo.prova) return { destinatari: results.length };
-  // shortcut: al massimo 100 per volta (Gmail e Outlook hanno limiti giornalieri per account); per liste grandi serve JazzSocial con un servizio di newsletter.
-  if (results.length > 100) throw new Errore(`Sono ${results.length} persone: al massimo 100 per volta.`);
+  // shortcut: al massimo 40 per volta: nel piano gratuito Cloudflare un Worker fa 50 richieste esterne per chiamata, e Gmail e Outlook hanno limiti giornalieri. Per liste grandi serve JazzSocial con un servizio di newsletter.
+  if (results.length > MAX_COMUNICAZIONE) throw new Errore(`Sono ${results.length} persone: al massimo ${MAX_COMUNICAZIONE} per volta. Scegli un gruppo più piccolo.`);
   let inviati = 0; const errori = [];
   for (const p of results) {
     try { await invia(env, db, org, { canale: corpo.canale === 'outlook' ? 'outlook' : 'gmail', conto, a: p.email, oggetto, testo: t.replaceAll('{nome}', p.nome || ''), utente_id: utente.id, allegati: corpo.allegati }); inviati++; }

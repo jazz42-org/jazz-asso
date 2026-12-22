@@ -44,3 +44,13 @@ test('OpenDocument, testo semplice, XML, formati non leggibili', async () => {
   assert.equal(mimeDi('Foto.JPG'), 'image/jpeg');
   assert.equal(mimeDi('virus.exe'), null);
 });
+
+test('file ostili: bomba zip, tag non chiusi, entità enormi', async () => {
+  // 12 MB di spazi compressi in pochi KB: la lettura si ferma e il testo non c'è, senza riempire la memoria.
+  assert.equal(await estraiTesto('bomba.docx', await zip({ 'word/document.xml': ' '.repeat(12 * 1024 * 1024) })), null);
+  // Migliaia di <row e <c non chiusi: tempo lineare, non quadratico.
+  const inizio = Date.now();
+  await estraiTesto('righe.xlsx', await zip({ 'xl/worksheets/sheet1.xml': '<row><c>'.repeat(200_000) }));
+  assert.ok(Date.now() - inizio < 3000, 'troppo lento');
+  assert.equal(await estraiTesto('x.xml', new TextEncoder().encode('<p>a&#99999999;b&#233;</p>')), 'abé');
+});

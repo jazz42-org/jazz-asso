@@ -69,6 +69,12 @@ Workers e D1 rientrano nel piano gratuito. R2, dove vanno i file, ha una quota g
 
 Per aggiornare: `git pull`, poi i passi 5 e 6.
 
+Da sapere:
+
+- Il `SEGRETO` è anche il codice per creare l'amministratore: non salvarlo nel browser e non darlo a nessuno. Se metti JazzAsso dietro un proxy, non riscrivere l'indirizzo in `localhost`: in locale il codice non viene chiesto.
+- Nel piano gratuito di Cloudflare un Worker fa al massimo 50 richieste esterne per volta. Per questo una comunicazione va al massimo a 40 persone per invio, e ogni casella porta in Inbox al massimo 10 messaggi nuovi ogni 5 minuti (gli altri al giro dopo).
+- L'AI legge e smista solo le email: i messaggi di Telegram e WhatsApp entrano in "Da rispondere" senza chiamate all'AI, così nessuno può farla spendere scrivendo al bot.
+
 ### Collegamenti facoltativi
 
 | Cosa | Segreti del Worker | Indirizzo di ritorno da registrare |

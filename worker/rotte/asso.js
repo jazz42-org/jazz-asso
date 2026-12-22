@@ -144,9 +144,13 @@ rotta('PUT', '/api/org/:slug/persone/:pid', 'scrive', async ({ db, org, corpo, p
   await db.batch(istruzioniRuoli(db, n, corpo, validi));
   return (await elencoPersone(db, org.id, { personaId: n }))[0];
 });
-rotta('DELETE', '/api/org/:slug/persone/:pid', 'scrive', async ({ db, org, p: { pid } }) => {
-  const r = await db.prepare('DELETE FROM persone WHERE id = ? AND org_id = ?').bind(id(pid), org.id).run();
+// Con la persona se ne vanno anche i suoi documenti (identità, certificati, tessere), nel database e in R2.
+rotta('DELETE', '/api/org/:slug/persone/:pid', 'scrive', async ({ env, db, org, p: { pid } }) => {
+  const n = id(pid), sport = (await db.prepare('SELECT id FROM sport WHERE persona_id = ? AND org_id = ?').bind(n, org.id).all()).results.map(s => s.id);
+  const docs = (await db.prepare(`SELECT id, chiave FROM documenti WHERE org_id = ? AND ((ambito = 'persona' AND rif_id = ?) OR (ambito = 'sport' AND rif_id IN (SELECT value FROM json_each(?))))`).bind(org.id, n, JSON.stringify(sport)).all()).results;
+  const r = await db.prepare('DELETE FROM persone WHERE id = ? AND org_id = ?').bind(n, org.id).run();
   if (!r.meta.changes) throw new Errore('Persona non trovata.', 404);
+  for (const d of docs) { await db.prepare('DELETE FROM documenti WHERE id = ?').bind(d.id).run(); await env.FILE.delete(d.chiave); }
   return { ok: true };
 });
 rotta('POST', '/api/org/:slug/persone/importa', 'scrive', async ({ db, org, corpo }) => {

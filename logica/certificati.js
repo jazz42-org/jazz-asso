@@ -1,11 +1,10 @@
 // Certificati medici sportivi, solleciti di rinnovo e calendario .ics.
-// Fonti: pagine di federazioni e regioni lette il 2026-12-22, non ancora il testo ufficiale del Ministero della Salute.
+// Fonti: i decreti indicati in "norma", controllati il 2026-12-22 su federazioni, regioni e Gazzetta Ufficiale. Non è una consulenza: in caso di dubbio decide il medico dello sport.
 export const CERTIFICATI = {
   non_agonistico: { nome: 'Non agonistico', norma: 'DM 24 aprile 2013 e linee guida DM 8 agosto 2014', aiuto: 'Attività sportiva organizzata non agonistica: tesserati che non gareggiano, allievi dei corsi.' },
   agonistico: { nome: 'Agonistico', norma: 'DM 18 febbraio 1982', aiuto: 'Chi gareggia nelle federazioni o negli enti di promozione. Lo rilascia il medico dello sport.' },
   elevato_impegno: { nome: 'Elevato impegno cardiovascolare', norma: 'DM 24 aprile 2013, art. 4', aiuto: 'Manifestazioni non agonistiche ma molto faticose, per esempio granfondo e maratone.' },
-  // shortcut: norma da confermare sul testo ufficiale prima del pilota.
-  agonistico_disabili: { nome: 'Agonistico per atleti con disabilità', norma: 'DM 4 marzo 1993 (da verificare)', aiuto: 'Idoneità agonistica con protocolli dedicati.' },
+  agonistico_disabili: { nome: 'Agonistico per atleti con disabilità', norma: 'DM 4 marzo 1993 (GU n. 64 del 18 marzo 1993)', aiuto: 'Idoneità agonistica con protocolli dedicati.' },
 };
 
 const dataIt = d => d.split('-').reverse().join('/');

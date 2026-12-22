@@ -73,7 +73,7 @@ function LinkCalendario() {
   return (
     <section className="foglio modulo">
       <h2 className="sezione__titolo">Nel tuo calendario</h2>
-      <p className="tabella__meta">Un link da aggiungere a Google Calendar («Aggiungi da URL»), Outlook o al telefono: le scadenze si aggiornano da sole, con un avviso 7 giorni prima. Chi ha il link le vede: tienilo per te.</p>
+      <p className="tabella__meta">Un link da aggiungere a Google Calendar («Aggiungi da URL»), Outlook o al telefono: le scadenze si aggiornano da sole, con un avviso 7 giorni prima. Contiene anche i nomi delle persone con certificati e tessere in scadenza: chi ha il link li vede. Tienilo per te, e se finisce in giro rifallo.</p>
       {link && <Campo etichetta="Link del calendario (si mostra una volta sola)"><input readOnly value={link} onFocus={e => e.target.select()} /></Campo>}
       <div className="modulo__azioni"><button type="button" className="btn" onClick={crea}>{org.ics ? 'Rifai il link' : 'Crea il link'}</button>
         {org.ics && <button type="button" className="btn btn--testo" onClick={spegni}>Spegni il link</button>}</div>

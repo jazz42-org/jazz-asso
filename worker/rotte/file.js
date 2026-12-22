@@ -1,19 +1,21 @@
 // Documenti e logo: i file stanno in R2, nel database il nome, il tipo e il testo letto (per cercare e per l'AI).
-import { estraiTesto, mimeDi, estensione } from '../../logica/testo.js';
+import { estraiTesto, mimeDi, estensione, MAX_FILE } from '../../logica/testo.js';
 import { Errore, testo, id, rotta } from '../http.js';
 import { token } from '../auth.js';
 
 export const AMBITI = ['ente', 'statuto', 'persona', 'pagamento', 'quote', 'verbale', 'carica', 'sport', 'struttura', 'memoria', 'polizza', 'posta', 'pif'];
-const MAX_LOGO = 2 * 1024 * 1024, MAX_TESTO = 2_000_000;
+// Il testo letto si tiene fino a 300.000 caratteri: sta in una riga di D1 (2 MB) e la Memoria può caricarne centinaia.
+const MAX_LOGO = 2 * 1024 * 1024, MAX_TESTO = 300_000;
 const CAMPI = 'id, ambito, rif_id, nome, mime, byte, fonte, creato, testo IS NOT NULL AS letto';
 
 // Salva un file in R2 e la sua riga; il testo si legge subito se il formato lo permette. Usata anche da posta e Google Drive.
 export async function salvaDocumento(env, org, { ambito, rif_id = null, nome, byte, fonte = 'caricato', utente_id = null, testoGiaLetto = null }) {
   const mime = mimeDi(nome);
   if (!mime) throw new Errore('Formato non accettato: PDF, Word, Excel, PowerPoint, OpenDocument, CSV, XML, testo o immagini.', 415);
+  if (byte.length > MAX_FILE) throw new Errore('Il file supera i 20 MB.', 413);
   const chiave = `org/${org.id}/doc/${token()}.${estensione(nome)}`;
+  const t = testoGiaLetto ?? await estraiTesto(nome, byte); // prima di salvare il file: se la lettura fallisce non resta un file orfano
   await env.FILE.put(chiave, byte, { httpMetadata: { contentType: mime } });
-  const t = testoGiaLetto ?? await estraiTesto(nome, byte);
   return env.DB.prepare(`INSERT INTO documenti (org_id, ambito, rif_id, nome, mime, byte, chiave, testo, fonte, utente_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${CAMPI}`)
     .bind(org.id, ambito, rif_id, nome, mime, byte.length, chiave, t ? t.slice(0, MAX_TESTO) : null, fonte, utente_id).first();
 }

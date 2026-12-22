@@ -38,6 +38,7 @@ rotta('GET', '/api/org/:slug/connettori', 'org', async ({ db, org }) => (await d
 rotta('DELETE', '/api/org/:slug/connettori/:tipo', 'admin', async ({ env, db, org, p }) => {
   if (p.tipo === 'telegram') { const t = await leggiConnettore(env, db, org.id, 'telegram').catch(() => null); if (t) await fetch(`https://api.telegram.org/bot${t.token}/deleteWebhook`).catch(() => {}); }
   await db.prepare('DELETE FROM connettori WHERE org_id = ? AND tipo = ?').bind(org.id, decodeURIComponent(p.tipo)).run();
+  tokens.delete(`${org.id}:${decodeURIComponent(p.tipo)}`); // l'account scollegato non manda più niente, nemmeno col token in memoria
   return { ok: true };
 });
 
@@ -166,8 +167,12 @@ rotta('GET', '/api/google/ritorno', 'utente', async ({ env, db, url, utente }) =
   await salvaConnettore(env, db, s.org_id, `google:${io.email}`, { refresh: t.refresh_token }, { nome: 'Google', email: io.email, scope: t.scope });
   return torna('ok');
 });
+// I token d'accesso valgono un'ora: si tengono 50 minuti, così un invio di massa o un giro di posta non ne chiede uno per messaggio.
+const tokens = new Map();
+const ricordato = (k, f) => { const x = tokens.get(k); if (x && x.scade > Date.now()) return x.t; return f().then(t => { tokens.set(k, { t, scade: Date.now() + 50 * 6e4 }); return t; }); };
 // Token di accesso fresco per un account Google collegato.
-export async function tokenGoogle(env, db, orgId, email) {
+export const tokenGoogle = (env, db, orgId, email) => ricordato(`${orgId}:google:${email}`, () => tokenGoogleNuovo(env, db, orgId, email));
+async function tokenGoogleNuovo(env, db, orgId, email) {
   const g = await leggiConnettore(env, db, orgId, `google:${email}`);
   if (!g) throw new Errore('Account Google non collegato.', 404);
   const t = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ refresh_token: g.refresh, client_id: env.GOOGLE_ID, client_secret: env.GOOGLE_SEGRETO, grant_type: 'refresh_token' }) }).then(r => r.json());
@@ -188,6 +193,7 @@ rotta('POST', '/api/org/:slug/documenti/drive', 'admin', async ({ env, db, org, 
   const h = { authorization: 'Bearer ' + tk }, base = `https://www.googleapis.com/drive/v3/files/${fid}`;
   const info = await fetch(`${base}?fields=name,mimeType,size&supportsAllDrives=true`, { headers: h }).then(r => r.json());
   if (!info.name) throw new Errore("Il file non si apre con quell'account: controlla il link o i permessi.", 404);
+  if (Number(info.size) > 20 * 1024 * 1024) throw new Errore('Il file supera i 20 MB.', 413);
   const e = ESPORTA[info.mimeType];
   if (!e && info.mimeType?.startsWith('application/vnd.google-apps')) throw new Errore('Questo tipo di file Google non si importa: esportalo a mano.');
   const r = await fetch(e ? `${base}/export?mimeType=${encodeURIComponent(e[0])}` : `${base}?alt=media&supportsAllDrives=true`, { headers: h });
@@ -235,7 +241,8 @@ rotta('GET', '/api/microsoft/ritorno', 'utente', async ({ env, db, url, utente }
   return torna('ok');
 });
 // Microsoft cambia il refresh token a ogni uso: si salva quello nuovo.
-export async function tokenOutlook(env, db, orgId, email) {
+export const tokenOutlook = (env, db, orgId, email) => ricordato(`${orgId}:outlook:${email}`, () => tokenOutlookNuovo(env, db, orgId, email));
+async function tokenOutlookNuovo(env, db, orgId, email) {
   const tipo = `outlook:${email}`, o = await leggiConnettore(env, db, orgId, tipo);
   if (!o) throw new Errore('Account Outlook non collegato.', 404);
   const t = await fetch(`${MS}/token`, { method: 'POST', body: new URLSearchParams({ client_id: env.MS_ID, client_secret: env.MS_SEGRETO, refresh_token: o.refresh, grant_type: 'refresh_token', scope: SCOPE_MS }) }).then(r => r.json());
