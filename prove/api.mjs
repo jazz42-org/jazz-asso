@@ -1,0 +1,131 @@
+// Prova da capo a fondo delle API, su un database locale vuoto: node prove/api.mjs [indirizzo]
+// Avvio: npm run dev in un altro terminale. Dati tutti finti. Si ferma al primo errore.
+import assert from 'node:assert/strict';
+
+const BASE = process.argv[2] || 'http://127.0.0.1:8790';
+let cookie = '';
+async function chiama(metodo, percorso, dati, { atteso = 200, senzaCookie = false, headers = {} } = {}) {
+  const r = await fetch(BASE + '/api' + percorso, { method: metodo, headers: { ...(dati !== undefined && { 'content-type': 'application/json' }), ...(!senzaCookie && cookie && { cookie }), ...headers }, body: dati === undefined ? undefined : JSON.stringify(dati) });
+  const c = r.headers.get('set-cookie'); if (c && !senzaCookie) cookie = c.split(';')[0];
+  const d = await r.json().catch(() => ({}));
+  assert.equal(r.status, atteso, `${metodo} ${percorso}: ${r.status} ${JSON.stringify(d)}`);
+  return d;
+}
+const passo = t => console.log('✔', t);
+
+// Accesso
+assert.equal((await chiama('GET', '/auth/io')).primo, true, 'il database deve essere vuoto: cancella .wrangler/state e rilancia npm run db');
+await chiama('POST', '/auth/primo', { nome: 'Anna Finta', email: 'anna@esempio.it', password: 'corta' }, { atteso: 400 });
+await chiama('POST', '/auth/primo', { nome: 'Anna Finta', email: 'anna@esempio.it', password: 'una-password-lunga' });
+assert.equal((await chiama('GET', '/auth/io')).utente.ruolo, 'admin');
+await chiama('POST', '/auth/primo', { nome: 'Altro', email: 'x@esempio.it', password: 'una-password-lunga' }, { atteso: 409 });
+await chiama('GET', '/org', undefined, { senzaCookie: true, atteso: 401 });
+const r = await fetch(BASE + '/api/org', { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: 'nome=x' });
+assert.equal(r.status, 415, 'un modulo di un altro sito non passa');
+passo('accesso: primo amministratore, password corta rifiutata, niente secondo primo, CSRF');
+
+// Ente
+const ente = await chiama('POST', '/org', { nome: 'Circolo Finto Città', tipo: 'ets_asd', runts: true, rasd: true, cinque_mille: 'da_chiedere', chiusura: '12-31' });
+assert.equal(ente.slug, 'circolo-finto-citta');
+assert.ok(ente.moduli.includes('volontari') && ente.moduli.includes('sport'));
+const O = `/org/${ente.slug}`;
+passo('ente ETS e ASD creato, con tutti i moduli');
+
+// Rubrica
+const anna = await chiama('POST', `${O}/persone`, { nome: 'Anna', cognome: 'Finta', email: 'ANNA@esempio.it', ruoli: ['volontario'], non_occasionale: true, consensi: { newsletter: 1, foto: 0 } });
+assert.equal(anna.email, 'anna@esempio.it');
+assert.deepEqual(anna.ruoli, ['volontario']);
+await chiama('POST', `${O}/persone`, { nome: '', cognome: '' }, { atteso: 400 });
+const imp = await chiama('POST', `${O}/persone/importa`, { csv: 'Nome;Cognome;Email;Ruolo\nBruno;Finto;bruno@esempio.it;socio\nCarla;Finta;;tesserato\n;;;\nDario;;non-email;' });
+assert.equal(imp.importate, 2); assert.equal(imp.da_ammettere, 1); assert.equal(imp.errori.length, 1);
+const persone = await chiama('GET', `${O}/persone`);
+const id = n => persone.find(p => p.nome === n).id;
+assert.equal(persone.length, 3);
+assert.equal((await chiama('GET', `${O}/persone?q=bruno`)).length, 1);
+passo('rubrica: persona con ruoli e consensi, importazione CSV con righe sbagliate saltate, ricerca');
+
+// Libro soci
+const l1 = await chiama('POST', `${O}/libro`, { persona_id: id('Bruno'), data: '2026-01-10' });
+const l2 = await chiama('POST', `${O}/libro`, { persona_id: id('Anna'), data: '2026-02-01' });
+assert.deepEqual([l1.numero, l2.numero], [1, 2]);
+await chiama('POST', `${O}/libro`, { persona_id: id('Bruno'), data: '2026-03-01' }, { atteso: 400 });
+await chiama('POST', `${O}/libro/${l1.id}/recesso`, { data: '2025-01-01' }, { atteso: 400 });
+await chiama('POST', `${O}/libro/${l1.id}/recesso`, { data: '2026-06-30', motivo: 'dimissioni' });
+const l3 = await chiama('POST', `${O}/libro`, { persona_id: id('Bruno'), data: '2026-09-01' });
+assert.equal(l3.numero, 3);
+await chiama('DELETE', `${O}/persone/${id('Bruno')}`, undefined, { atteso: 409 });
+assert.deepEqual((await chiama('GET', `${O}/persone?ruolo=socio`)).map(p => p.nome).sort(), ['Anna', 'Bruno']);
+passo('libro soci: numeri 1-2-3, doppione e recesso sbagliato rifiutati, socio nel libro non si cancella');
+
+// Quote
+await chiama('PUT', `${O}/quote/2026`, { importo: '20,00', scadenza: '2026-03-31' });
+const g = await chiama('POST', `${O}/pagamenti`, { persona_id: id('Anna'), anno: 2026, importo: '20', data: '2026-02-01', metodo: 'bonifico' });
+assert.equal(g.pagamento.ricevuta, 1); assert.equal(g.avviso, null);
+const c = await chiama('POST', `${O}/pagamenti`, { persona_id: id('Bruno'), anno: 2026, importo: '1.000,00', data: '2026-02-02', metodo: 'contanti' });
+assert.match(c.avviso, /tracciabili/);
+await chiama('POST', `${O}/pagamenti/${c.pagamento.id}/annulla`, {});
+await chiama('POST', `${O}/pagamenti/${c.pagamento.id}/annulla`, {}, { atteso: 404 });
+const q = await chiama('GET', `${O}/quote?anno=2026`);
+assert.equal(q.in_regola, 1); assert.equal(q.da_pagare, 1);
+assert.equal((await chiama('POST', `${O}/pagamenti`, { persona_id: id('Bruno'), anno: 2026, importo: '20', data: '2026-09-02', metodo: 'carta' })).pagamento.ricevuta, 3);
+assert.equal((await chiama('GET', `${O}/pagamenti/${g.pagamento.id}`)).ente.nome, ente.nome);
+await chiama('POST', `${O}/pagamenti`, { persona_id: id('Bruno'), anno: 2026, importo: '0', data: '2026-09-02', metodo: 'carta' }, { atteso: 400 });
+passo('quote: ricevute 1-2-3 anche con annullata, avviso contanti ASD, stato in regola');
+
+// Organi e verbali
+const k = await chiama('POST', `${O}/cariche`, { persona_id: id('Anna'), organo: 'consiglio', carica: 'Presidente', dal: '2026-12-01' });
+assert.equal(k[0].nome, 'Anna Finta');
+await chiama('POST', `${O}/cariche`, { persona_id: id('Anna'), organo: 'consiglio', carica: 'X', dal: '2026-12-01', al: '2026-01-01' }, { atteso: 400 });
+const v = await chiama('POST', `${O}/verbali`, { organo: 'assemblea', data: '2026-12-05', titolo: 'Modifica dello statuto', testo: 'Testo finto.', modifica_statuto: true });
+assert.equal(v.numero, 1);
+await chiama('POST', `${O}/verbali/${v.id}/approva`, {});
+await chiama('PUT', `${O}/verbali/${v.id}`, { organo: 'assemblea', data: '2026-12-05', titolo: 'Cambiato', testo: '' }, { atteso: 409 });
+await chiama('DELETE', `${O}/verbali/${v.id}`, undefined, { atteso: 409 });
+assert.equal((await chiama('POST', `${O}/verbali`, { organo: 'assemblea', data: '2026-12-10', titolo: 'Secondo' })).numero, 2);
+passo('organi: carica con date controllate, verbale approvato non si modifica né si cancella');
+
+// Sport, polizze, scadenze
+await chiama('POST', `${O}/sport`, { persona_id: id('Carla'), tipo: 'certificato', agonistico: true, scadenza: '2027-01-15' });
+const scad = await chiama('GET', `${O}/scadenze`);
+const tipi = scad.map(s => s.chiave.split('-')[0]);
+for (const t of ['runts', 'rasd', 'cinque', 'sport', 'polizza']) assert.ok(tipi.includes(t), `manca la scadenza ${t}: ${JSON.stringify(scad.map(s => s.chiave))}`);
+assert.ok(scad.some(s => s.chiave === `runts-statuto-${v.id}`), 'deposito dello statuto');
+assert.ok(scad.some(s => s.chiave.startsWith('runts-carica-')), 'deposito della nomina');
+await chiama('POST', `${O}/polizze`, { compagnia: 'Finta Assicurazioni', scadenza: '2027-12-31' });
+assert.ok(!(await chiama('GET', `${O}/scadenze`)).some(s => s.avviso), 'con la polizza l\'avviso sparisce');
+await chiama('POST', `${O}/scadenze/fatta`, { chiave: `runts-statuto-${v.id}` });
+assert.ok(!(await chiama('GET', `${O}/scadenze`)).some(s => s.chiave === `runts-statuto-${v.id}`));
+passo('scadenze: RUNTS, registro sport, 5 per mille, certificato, polizza mancante; «fatta» le chiude');
+
+// Inviti e ruoli
+const { link } = await chiama('POST', '/inviti', { email: 'elena@esempio.it', ruolo: 'lettore', org: [ente.id] });
+const t = new URL(link).searchParams.get('t');
+const admin = cookie; cookie = '';
+await chiama('POST', '/auth/invito', { token: t, nome: 'Elena Finta', password: 'altra-password-lunga' });
+assert.equal((await chiama('GET', '/org')).length, 1);
+await chiama('POST', `${O}/persone`, { nome: 'Nuovo' }, { atteso: 403 });
+await chiama('GET', '/utenti', undefined, { atteso: 403 });
+cookie = '';
+await chiama('POST', '/auth/invito', { token: t, nome: 'Di nuovo', password: 'altra-password-lunga' }, { atteso: 410 });
+for (let i = 0; i < 10; i++) await chiama('POST', '/auth/entra', { email: 'elena@esempio.it', password: 'sbagliata!!!!' }, { atteso: 401 });
+await chiama('POST', '/auth/entra', { email: 'elena@esempio.it', password: 'altra-password-lunga' }, { atteso: 429 });
+cookie = admin;
+passo('inviti: il lettore vede solo il suo ente e non scrive, invito monouso, blocco dopo 10 tentativi');
+
+// Rubrica per le altre app
+const { chiave } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzSocial' });
+await chiama('GET', '/v1/rubrica', undefined, { senzaCookie: true, atteso: 401 });
+const ru = await chiama('GET', '/v1/rubrica?consenso=newsletter', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` } });
+assert.equal(ru.versione, 1);
+assert.deepEqual(ru.persone.map(p => p.nome), ['Anna']);
+assert.ok(!('codice_fiscale' in ru.persone[0]) && !('data_nascita' in ru.persone[0]));
+assert.deepEqual(ru.persone[0].ruoli, ['socio', 'volontario']);
+const [kk] = await chiama('GET', `${O}/chiavi`);
+await chiama('DELETE', `${O}/chiavi/${kk.id}`);
+await chiama('GET', '/v1/rubrica', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${chiave}` }, atteso: 401 });
+passo('rubrica per le app: chiave, filtro sul consenso, niente dati sensibili, revoca');
+
+await chiama('POST', '/auth/esci', {});
+await chiama('GET', '/org', undefined, { atteso: 401 });
+passo('uscita');
+console.log('\nTutto a posto.');

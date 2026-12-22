@@ -1,0 +1,45 @@
+/* JazzAsso: solo quello che il guscio di JazzGrant (app.css) non ha. */
+.accesso__grande { width: min(70%, 360px); height: auto; filter: drop-shadow(0 24px 48px rgba(0, 0, 0, .35)); }
+
+/* Finestre con un modulo dentro */
+.finestra--modulo { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; padding: var(--space-lg); }
+.finestra--larga { width: min(820px, calc(100vw - 32px)); }
+.finestra__dentro { display: grid; gap: var(--space-md); }
+.modulo { display: grid; gap: var(--space-sm); border: 0; padding: 0; margin: 0; min-width: 0; }
+.modulo input:not([type="checkbox"]):not([type="radio"]), .modulo select, .modulo textarea { width: 100%; }
+.modulo__azioni { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; margin-top: var(--space-xs); }
+.modulo__azioni .btn--pericolo { margin-left: auto; }
+.scelte { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-xs); }
+.scelte--riga { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); }
+.scelte legend { margin-bottom: var(--space-2xs); }
+.scelta { display: flex; gap: var(--space-xs); align-items: flex-start; cursor: pointer; }
+.scelta input { margin-top: 3px; }
+.campo--riga { display: flex; align-items: center; gap: var(--space-xs); }
+.errori { margin: 0; padding-left: 1.2em; color: var(--urgente); font-size: var(--text-sm); }
+
+/* Tabelle */
+.collegamento { padding: 0; border: 0; background: none; color: var(--inchiostro); font-weight: 500; text-align: left; cursor: pointer; }
+.collegamento:hover { text-decoration: underline; text-decoration-color: var(--inchiostro-3); }
+.riga--spenta td { color: var(--inchiostro-2); }
+.tabella .azioni { white-space: nowrap; text-align: right; }
+.tabella .azioni .btn + .btn { margin-left: var(--space-2xs); }
+.tag--urgente { background: var(--urgente-fondo); color: var(--urgente); }
+.sezione__testa { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); margin-bottom: var(--space-sm); }
+.sezione__testa h2 { margin: 0; }
+.nastro--pagina { margin: 0 0 var(--space-md); }
+
+/* Stampa: foglio A4 pulito, i comandi spariscono */
+.stampa { max-width: 52rem; margin: 0 auto; padding: var(--space-xl) var(--space-lg); display: grid; gap: var(--space-sm); }
+.stampa__comandi { display: flex; gap: var(--space-xs); margin-bottom: var(--space-md); }
+.stampa__sotto { color: var(--inchiostro-2); }
+.stampa__corpo { margin-top: var(--space-md); }
+.stampa__testo { white-space: pre-wrap; line-height: 1.65; margin-top: var(--space-md); }
+.stampa__firma { margin-top: var(--space-2xl); line-height: 2; }
+@media print {
+  @page { size: A4; margin: 18mm; }
+  .stampa__comandi { display: none; }
+  .stampa { padding: 0; max-width: none; }
+  body { background: #fff; color: #000; }
+  .tabella--stampa { font-size: 10pt; }
+  .tabella--stampa tr { break-inside: avoid; }
+}
