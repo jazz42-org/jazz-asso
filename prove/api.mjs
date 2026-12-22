@@ -265,6 +265,41 @@ if (CARTELLA) {
 }
 passo('AI e connettori: chiavi controllate, AI spenta senza chiavi, webhook Telegram e WhatsApp con firma, segreti mai mostrati');
 
+// Brain e PIF: senza chiavi AI la domanda trova le fonti ma l'AI risponde 503; le app collegate leggono solo documenti.
+await manda(`${O}/documenti?ambito=ente`, 'regolamento finto.csv', 'articolo;testo\n1;Lo scopo del circolo è la musica jazzistica per tutti\n2;Le prove si tengono il sabato', 'text/csv');
+assert.equal((await chiama('POST', `${O}/brain/chiedi`, { domanda: 'zebra ornitorinco' })).risposta, null);
+await chiama('POST', `${O}/brain/chiedi`, { domanda: 'qual è lo scopo della musica jazzistica?' }, { atteso: 503 });
+const { chiave: kBrain } = await chiama('POST', `${O}/chiavi`, { nome: 'JazzGrant' });
+const pz = await chiama('GET', '/v1/brain/cerca?q=musica%20jazzistica', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${kBrain}` } });
+assert.ok(pz.pezzi[0].testo.includes('jazzistica'));
+await chiama('GET', '/v1/brain/cerca?q=musica', undefined, { senzaCookie: true, atteso: 401 });
+await chiama('POST', `${O}/collegamenti`, { nome: 'X', url: 'http://esempio.it', chiave: 'k' }, { atteso: 400 });
+await chiama('POST', `${O}/collegamenti`, { nome: 'JazzGrant finto', url: 'https://grant.esempio.invalid/qualcosa', chiave: 'chiave-finta' });
+const col = await chiama('GET', `${O}/collegamenti`);
+assert.equal(col[0].url, 'https://grant.esempio.invalid'); assert.ok(!('chiave' in col[0]));
+assert.equal((await chiama('GET', `${O}/pif`)).attivo, false);
+await chiama('PUT', `${O}/pif`, { attivo: true, oid: '1234' }, { atteso: 400 });
+await chiama('PUT', `${O}/pif`, { attivo: true, oid: 'e12345678', sito: 'https://esempio.it' });
+assert.ok((await chiama('GET', '/org')).find(o => o.slug === ente.slug).moduli.includes('pif'));
+const pif = await chiama('GET', `${O}/pif`);
+assert.match(pif.sezioni[0].testo, /OID: E12345678/);
+const pif2 = await chiama('PUT', `${O}/pif/presentazione?lingua=it`, { testo: 'Circolo finto di musica.', stato: 'rivista' });
+assert.equal(pif2.sezioni.find(s => s.chiave === 'presentazione').stato, 'rivista');
+assert.equal((await chiama('GET', `${O}/pif`)).sezioni.find(s => s.chiave === 'presentazione').testo, '', 'le lingue sono separate');
+await chiama('PUT', `${O}/pif/inventata`, { testo: 'x' }, { atteso: 400 });
+await chiama('POST', `${O}/pif/bozza`, {}, { atteso: 503 });
+passo('brain: domande con fonti, app collegate con chiave, collegamenti cifrati; PIF facoltativo con OID controllato e sezioni per lingua');
+
+// Strutture: accordo con disdetta, controlli, scadenze.
+await chiama('POST', `${O}/strutture`, { nome: 'Palestra', tipo: 'furto' }, { atteso: 400 });
+await chiama('POST', `${O}/strutture`, { nome: 'Palestra', tipo: 'affitto', inizio: '2027-01-01', scadenza: '2026-01-01' }, { atteso: 400 });
+const st = await chiama('POST', `${O}/strutture`, { nome: 'Palestra finta', tipo: 'concessione', controparte: 'Comune finto', scadenza: '2027-06-30', preavviso_giorni: '90', importo: '1.200,50', periodo: 'anno' });
+assert.equal(st[0].importo_cent, 120050);
+const scStr = await chiama('GET', `${O}/scadenze`);
+assert.ok(scStr.some(s => s.chiave === `struttura-${st[0].id}-2027-06-30-disdetta` && s.data === '2027-04-01'));
+await chiama('DELETE', `${O}/strutture/${st[0].id}`);
+passo('strutture e locazioni: tipo e date controllati, costo in centesimi, fine accordo e disdetta in Scadenze');
+
 await chiama('POST', '/auth/esci', {});
 await chiama('GET', '/org', undefined, { atteso: 401 });
 passo('uscita');

@@ -4,7 +4,7 @@ import { centesimi, validaPagamento, prossimaRicevuta, avvisoContanti, statoQuot
 import { calcolaScadenze } from '../../logica/scadenze.js';
 import { personeDaCsv, RUOLI } from '../../logica/csv.js';
 import { TIPI, CINQUE_MILLE, moduli, profilo } from '../../logica/ente.js';
-import { CERTIFICATI, calendarioIcs } from '../../logica/certificati.js';
+import { CERTIFICATI, STRUTTURE, PERIODI, calendarioIcs } from '../../logica/certificati.js';
 import { validaProprieta, validaValori, chiaveRuolo, RUOLI_FISSI, COLORI } from '../../logica/proprieta.js';
 import { oggiRoma, anno as annoDi } from '../../logica/date.js';
 import { Errore, json, testo, data, scelta, id, rotta } from '../http.js';
@@ -243,6 +243,16 @@ crud('sport', 'sport', c => {
     agonistico: ['agonistico', 'agonistico_disabili'].includes(categoria) ? 1 : 0, scadenza: data(c.scadenza, 'scadenza') };
 },
 { select: `SELECT s.*, ${nomeCompleto} AS nome FROM sport s JOIN persone p ON p.id = s.persona_id WHERE s.org_id = ? ORDER BY s.scadenza IS NULL, s.scadenza` });
+crud('strutture', 'strutture', c => {
+  const v = { nome: testo(c.nome, 'nome della struttura', { obbligatorio: true, max: 120 }), tipo: scelta(c.tipo, Object.keys(STRUTTURE), 'Tipo di accordo'),
+    controparte: testo(c.controparte, 'chi dà la struttura', { max: 120 }), indirizzo: testo(c.indirizzo, 'indirizzo', { max: 200 }),
+    inizio: data(c.inizio, 'inizio'), scadenza: data(c.scadenza, 'scadenza'), preavviso_giorni: c.preavviso_giorni === '' || c.preavviso_giorni == null ? null : Number(c.preavviso_giorni),
+    importo_cent: c.importo === '' || c.importo == null ? null : centesimi(c.importo), periodo: c.periodo ? scelta(c.periodo, Object.keys(PERIODI), 'Periodo') : null, note: testo(c.note, 'note', { max: 2000 }) };
+  if (v.preavviso_giorni != null && !(Number.isInteger(v.preavviso_giorni) && v.preavviso_giorni >= 0 && v.preavviso_giorni <= 730)) throw new Errore('Il preavviso va in giorni, da 0 a 730.');
+  if (Number.isNaN(v.importo_cent) || v.importo_cent < 0) throw new Errore('Importo non valido.');
+  if (v.inizio && v.scadenza && v.scadenza < v.inizio) throw new Errore("La scadenza non può essere prima dell'inizio.");
+  return v;
+}, { select: 'SELECT * FROM strutture WHERE org_id = ? ORDER BY scadenza IS NULL, scadenza, nome' });
 crud('altre', 'scadenze_altre', c => ({ data: data(c.data, 'scadenza', true), cosa: testo(c.cosa, 'cosa', { obbligatorio: true }) }));
 
 // Verbali: numero progressivo per organo; approvato = bloccato (anche nel database, con un trigger).
@@ -281,15 +291,16 @@ rotta('DELETE', '/api/org/:slug/verbali/:vid', 'scrive', async ({ db, org, p: { 
 // Scadenze: calcolate dalle regole di logica/scadenze.js sui dati dell'ente.
 export async function scadenzeDi(db, org) {
   const oggi = oggiRoma(), q = (s, ...b) => db.prepare(s).bind(org.id, ...b).all().then(r => r.results);
-  const [cariche, verbali, sport, polizze, altre, fatte, [{ n }], quote, persone] = await Promise.all([
+  const [cariche, verbali, sport, polizze, altre, fatte, [{ n }], quote, persone, strutture] = await Promise.all([
     q(`SELECT k.*, ${nomeCompleto} AS nome FROM cariche k JOIN persone p ON p.id = k.persona_id WHERE k.org_id = ?`),
     q('SELECT id, numero, data, modifica_statuto, stato FROM verbali WHERE org_id = ?'),
     q(`SELECT s.*, ${nomeCompleto} AS nome, p.email, p.telefono FROM sport s JOIN persone p ON p.id = s.persona_id WHERE s.org_id = ?`),
     q('SELECT * FROM polizze WHERE org_id = ?'), q('SELECT * FROM scadenze_altre WHERE org_id = ?'), q('SELECT chiave FROM scadenze_fatte WHERE org_id = ?'),
     q("SELECT count(*) AS n FROM ruoli r JOIN persone p ON p.id = r.persona_id WHERE p.org_id = ? AND r.ruolo = 'volontario' AND r.non_occasionale = 1"),
     quoteAnno(db, org.id, annoDi(oggi)),
-    q(`SELECT p.id, ${nomeCompleto} AS nome, p.email, p.telefono, p.tessera_scadenza, p.doc_scadenza FROM persone p WHERE p.org_id = ? AND (p.tessera_scadenza IS NOT NULL OR p.doc_scadenza IS NOT NULL)`)]);
-  return calcolaScadenze({ ente: org, cariche, verbali, sport, polizze, altre, volontari_non_occasionali: n, quote, persone }, new Set(fatte.map(f => f.chiave)), oggi);
+    q(`SELECT p.id, ${nomeCompleto} AS nome, p.email, p.telefono, p.tessera_scadenza, p.doc_scadenza FROM persone p WHERE p.org_id = ? AND (p.tessera_scadenza IS NOT NULL OR p.doc_scadenza IS NOT NULL)`),
+    q('SELECT id, nome, controparte, scadenza, preavviso_giorni FROM strutture WHERE org_id = ?')]);
+  return calcolaScadenze({ ente: org, cariche, verbali, sport, polizze, altre, volontari_non_occasionali: n, quote, persone, strutture }, new Set(fatte.map(f => f.chiave)), oggi);
 }
 rotta('GET', '/api/org/:slug/scadenze', 'org', ({ db, org }) => scadenzeDi(db, org));
 

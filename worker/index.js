@@ -6,6 +6,7 @@ import './rotte/asso.js';
 import './rotte/base.js';
 import './rotte/file.js';
 import './rotte/connettori.js';
+import './rotte/brain.js';
 import { sincronizzaTutto } from './rotte/posta.js';
 
 // --- Smistamento ---

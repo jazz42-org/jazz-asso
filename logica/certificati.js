@@ -39,3 +39,7 @@ export function calendarioIcs(nome, scadenze, adesso = new Date()) {
   righe.push('END:VCALENDAR');
   return righe.map(piega).join('\r\n') + '\r\n';
 }
+
+// Strutture usate per lo sport: che rapporto c'è con chi dà il posto.
+export const STRUTTURE = { affitto: 'Affitto o locazione', concessione: 'Concessione (di solito comunale)', convenzione: 'Convenzione con una scuola o un ente', comodato: 'Comodato gratuito', licenza: "Licenza d'uso a ore", altro: 'Altro accordo' };
+export const PERIODI = { ora: "all'ora", mese: 'al mese', anno: "all'anno", stagione: 'a stagione', una_tantum: 'una tantum' };

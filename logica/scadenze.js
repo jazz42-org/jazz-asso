@@ -73,6 +73,14 @@ export function calcolaScadenze(dati, fatte = new Set(), oggi) {
     if (!fatte.has(chiave)) metti({ chiave, data: d.scadenza, cosa: `${cosa[3].toUpperCase()}${cosa.slice(4)} di ${d.nome}`, tipo: 'sport', sollecito: { cosa, persona: persona(d) } });
   }
 
+  // Strutture: fine dell'accordo e, se c'è un preavviso, l'ultimo giorno per dare disdetta (o chiedere il rinnovo).
+  for (const s of dati.strutture || []) if (s.scadenza) {
+    const chiave = `struttura-${s.id}-${s.scadenza}`;
+    if (fatte.has(chiave)) continue;
+    metti({ chiave, data: s.scadenza, cosa: `Finisce l'accordo per ${s.nome}${s.controparte ? ` con ${s.controparte}` : ''}`, tipo: 'strutture' });
+    if (s.preavviso_giorni) metti({ chiave: `${chiave}-disdetta`, data: piuGiorni(s.scadenza, -s.preavviso_giorni), cosa: `Ultimo giorno per disdire o rinnovare ${s.nome} (preavviso di ${s.preavviso_giorni} giorni)`, tipo: 'strutture' });
+  }
+
   // Tessera dell'associazione e documento d'identità scritti nella scheda della persona.
   for (const p of dati.persone || []) for (const [campo, cosa] of [['tessera_scadenza', 'la tessera dell\'associazione'], ['doc_scadenza', 'il documento d\'identità']]) if (p[campo]) {
     const chiave = `persona-${p.id}-${campo}-${p[campo]}`;

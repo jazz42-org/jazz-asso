@@ -164,3 +164,13 @@ img.spazio__logo { width: 32px; height: 32px; object-fit: contain; max-height: n
   .posta__indietro { display: inline-flex; }
   .messaggio__doppio { grid-template-columns: 1fr; }
 }
+
+/* Brain e PIF */
+.brain__risposta { margin-top: var(--space-lg); display: grid; gap: var(--space-sm); }
+.brain__testo { white-space: pre-wrap; max-width: 75ch; }
+.brain__fonti, .brain__documenti { display: grid; gap: var(--space-xs); padding-left: 1.2em; }
+.brain__fonti li span.tabella__meta { display: block; }
+.brain__documenti { list-style: none; padding: 0; }
+.brain__documenti li { display: flex; gap: var(--space-sm); align-items: baseline; flex-wrap: wrap; }
+.pif__testa { display: flex; gap: var(--space-sm); align-items: center; justify-content: space-between; }
+.pif__sezione textarea { width: 100%; margin-top: var(--space-sm); font-family: inherit; }

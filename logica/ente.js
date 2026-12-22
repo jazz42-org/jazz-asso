@@ -12,5 +12,7 @@ export const profilo = ente => ({ ets: !!TIPI[ente?.tipo]?.ets, asd: !!TIPI[ente
 // I moduli visibili per tipo: lo stesso elenco lo usano il menu e il server.
 export function moduli(ente) {
   const { ets, asd } = profilo(ente);
-  return ['scadenze', 'posta', 'rubrica', 'libro', 'quote', 'organi', ...(ets ? ['volontari'] : []), ...(asd ? ['sport'] : []), 'ente'];
+  let pif = false;
+  try { pif = !!JSON.parse(ente?.opzioni || '{}').pif?.attivo; } catch { /* opzioni rovinate: niente PIF */ }
+  return ['scadenze', 'posta', 'rubrica', 'libro', 'quote', 'organi', ...(ets ? ['volontari'] : []), ...(asd ? ['sport'] : []), 'brain', ...(pif ? ['pif'] : []), 'ente'];
 }

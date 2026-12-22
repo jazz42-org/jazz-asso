@@ -5,7 +5,7 @@ import { usePercorso, impostaParametro } from '../router.jsx';
 import { useOrg, useIo, useDati, Stati, Testata, Etichetta, Scrive, Campo, Finestra, useModulo, Errore, Invia, oggiISO } from '../ui.jsx';
 import { testoSollecito, linkWhatsapp } from '../../../logica/certificati.js';
 
-const TIPI = { runts: 'RUNTS', rasd: 'Registro sport', cinque_mille: '5 per mille', sport: 'Sport', persone: 'Rubrica', volontari: 'Volontari', quote: 'Quote', altro: 'Altro' };
+const TIPI = { runts: 'RUNTS', rasd: 'Registro sport', cinque_mille: '5 per mille', sport: 'Sport', strutture: 'Strutture', persone: 'Rubrica', volontari: 'Volontari', quote: 'Quote', altro: 'Altro' };
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const GIORNI = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
 
