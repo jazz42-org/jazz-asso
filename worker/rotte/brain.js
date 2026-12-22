@@ -4,20 +4,52 @@ import { Errore, testo, scelta, rotta } from '../http.js';
 import { cifra, decifra } from '../segreti.js';
 import { migliori, pezzi } from '../../logica/brain.js';
 import { SEZIONI, MANCA, sezioniFisse, sezioniDaAi, validaOid, validaPic } from '../../logica/pif.js';
-import { chiediAi } from './connettori.js';
+import { chiediAi, salvaMessaggio } from './connettori.js';
 
 const opzioni = org => JSON.parse(org.opzioni || '{}');
 const contesto = (orgId, cid) => `org:${orgId}:collegamento:${cid}`;
 // shortcut: carica in memoria tutti i testi dell'ente; oltre qualche centinaio di documenti serve un indice (FTS5 o Vectorize).
 const testiDi = async (db, orgId) => (await db.prepare("SELECT id, nome, ambito, testo FROM documenti WHERE org_id = ? AND length(coalesce(testo, '')) > 20 ORDER BY creato DESC LIMIT 400").bind(orgId).all()).results;
 
+// Chiamata a un'app collegata, con la sua chiave. 5 secondi al massimo.
+export async function chiamaApp(env, orgId, c, percorso, dati) {
+  const k = await decifra(env, c.chiave, contesto(orgId, c.id));
+  return fetch(c.url + percorso, { method: dati ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(5000),
+    headers: { authorization: `Bearer ${k.chiave}`, ...(dati && { 'content-type': 'application/json' }) }, ...(dati && { body: JSON.stringify(dati) }) });
+}
+const quando = d => { const t = Date.parse(d); return Number.isNaN(t) ? null : new Date(t).toISOString().replace('T', ' ').slice(0, 19); };
+
+// Posta delle app collegate nell'inbox unica (protocollo in PROTOCOLLO-POSTA.md). Torna quanti messaggi nuovi.
+export async function sincronizzaApp(env, db, org) {
+  const { results } = await db.prepare('SELECT * FROM collegamenti WHERE org_id = ?').bind(org.id).all();
+  let nuovi = 0;
+  for (const c of results) {
+    let stato = 'ok', fino = c.posta_dal;
+    try {
+      const r = await chiamaApp(env, org.id, c, '/api/v1/posta' + (c.posta_dal ? '?dopo=' + encodeURIComponent(c.posta_dal) : ''));
+      if (r.status === 404) stato = 'senza posta';
+      else if (!r.ok) stato = `errore ${r.status}`;
+      else for (const m of ((await r.json()).messaggi || []).slice(0, 100)) {
+        const data = quando(m.data), da = m.da ? String(m.da).slice(0, 200) : null;
+        if (!m.id || !data) continue;
+        const id = await salvaMessaggio(db, org.id, { canale: 'app', conto: c.nome, filo: `app:${c.id}:${String(m.filo || m.id).slice(0, 100)}`, esterno_id: `${c.id}:${String(m.id).slice(0, 100)}`,
+          da, da_nome: m.da_nome ? String(m.da_nome).slice(0, 200) : c.nome, email: da?.includes('@') ? da : null, oggetto: m.oggetto ? String(m.oggetto).slice(0, 300) : null,
+          testo: String(m.testo || '').slice(0, 50_000), data });
+        if (id) nuovi++;
+        if (!fino || data > fino) fino = data;
+      }
+    } catch (e) { stato = e.name === 'TimeoutError' ? 'non risponde' : 'non raggiungibile'; }
+    await db.prepare('UPDATE collegamenti SET posta_dal = ?, posta_stato = ? WHERE id = ?').bind(fino, stato, c.id).run();
+  }
+  return nuovi;
+}
+
 // I pezzi delle app collegate: ognuna ha 5 secondi, chi non risponde viene saltato.
 async function daCollegate(env, db, org, q) {
   const { results } = await db.prepare('SELECT id, nome, url, chiave FROM collegamenti WHERE org_id = ?').bind(org.id).all();
   const r = await Promise.all(results.map(async c => {
     try {
-      const k = await decifra(env, c.chiave, contesto(org.id, c.id));
-      const res = await fetch(`${c.url}/api/v1/brain/cerca?q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${k.chiave}` }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      const res = await chiamaApp(env, org.id, c, `/api/v1/brain/cerca?q=${encodeURIComponent(q)}`);
       if (!res.ok) return [];
       const j = await res.json();
       return (j.pezzi || []).slice(0, 5).map(p => ({ app: c.nome, nome: String(p.nome || '').slice(0, 200), testo: String(p.testo || '').slice(0, 1500) }));
@@ -49,7 +81,7 @@ const urlValido = u => { let x; try { x = new URL(u); } catch { throw new Errore
   if (x.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(x.hostname)) throw new Errore("Serve un indirizzo https.");
   return x.origin; };
 rotta('GET', '/api/org/:slug/collegamenti', 'org', async ({ db, org }) =>
-  (await db.prepare('SELECT id, nome, url, creato FROM collegamenti WHERE org_id = ? ORDER BY nome').bind(org.id).all()).results);
+  (await db.prepare('SELECT id, nome, url, creato, posta_dal, posta_stato FROM collegamenti WHERE org_id = ? ORDER BY nome').bind(org.id).all()).results);
 rotta('POST', '/api/org/:slug/collegamenti', 'admin', async ({ env, db, org, corpo }) => {
   const nome = testo(corpo.nome, 'nome', { obbligatorio: true, max: 60 }), url = urlValido(String(corpo.url || '').trim());
   const chiave = testo(corpo.chiave, 'chiave', { obbligatorio: true, max: 300 });

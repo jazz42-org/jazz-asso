@@ -49,8 +49,8 @@ function Collegamenti() {
   return (
     <section className="foglio">
       <h2>App Jazz collegate</h2>
-      <p className="tabella__meta">Il brain chiede anche a loro: JazzGrant, un'altra JazzAsso, JazzDonor. Serve l'indirizzo dell'app e una chiave creata lì. Le app collegate vedono solo i documenti dell'ente, mai rubrica e soci.</p>
-      <Stati stato={d} vuoto={<p>Nessuna app collegata.</p>}>{l => <ul className="brain__documenti">{l.map(c => <li key={c.id}><strong>{c.nome}</strong> <span className="tabella__meta">{c.url}</span> <button type="button" className="btn btn--piccolo btn--testo" onClick={() => togli(c)}>Scollega</button></li>)}</ul>}</Stati>
+      <p className="tabella__meta">Il brain chiede anche a loro e la loro posta arriva nell'inbox di JazzAsso, scheda App Jazz: JazzGrant, JazzDonor, un'altra JazzAsso. Serve l'indirizzo dell'app e una chiave creata lì. Le app collegate vedono solo i documenti dell'ente, mai rubrica e soci.</p>
+      <Stati stato={d} vuoto={<p>Nessuna app collegata.</p>}>{l => <ul className="brain__documenti">{l.map(c => <li key={c.id}><strong>{c.nome}</strong> <span className="tabella__meta">{c.url}</span>{c.posta_stato && <span className={'tag' + (c.posta_stato === 'ok' ? ' tag--verde' : '')}>posta: {c.posta_stato}</span>} <button type="button" className="btn btn--piccolo btn--testo" onClick={() => togli(c)}>Scollega</button></li>)}</ul>}</Stati>
       <form className="modulo" onSubmit={m.manda}>
         <div className="griglia-campi">
           <Campo etichetta="Nome"><input required maxLength={60} placeholder="JazzGrant" {...m.campo('nome')} /></Campo>

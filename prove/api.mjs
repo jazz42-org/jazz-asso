@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 // Prova da capo a fondo delle API, su un database locale vuoto: node prove/api.mjs [indirizzo]
 // Avvio: npm run dev in un altro terminale. Dati tutti finti. Si ferma al primo errore.
 import assert from 'node:assert/strict';
@@ -299,6 +300,32 @@ const scStr = await chiama('GET', `${O}/scadenze`);
 assert.ok(scStr.some(s => s.chiave === `struttura-${st[0].id}-2027-06-30-disdetta` && s.data === '2027-04-01'));
 await chiama('DELETE', `${O}/strutture/${st[0].id}`);
 passo('strutture e locazioni: tipo e date controllati, costo in centesimi, fine accordo e disdetta in Scadenze');
+
+// Inbox unica: una finta JazzGrant che parla il protocollo (PROTOCOLLO-POSTA.md), e JazzAsso che lo dà a sua volta.
+const risposte = [];
+const finta = createServer((req, res) => {
+  const fine = (s, j) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+  if (req.headers.authorization !== 'Bearer chiave-grant') return fine(401, {});
+  if (req.method === 'GET' && req.url.startsWith('/api/v1/posta')) return fine(200, { messaggi: [{ id: 'g1', filo: 'gmail:t9', da: 'partner@esempio.eu', da_nome: 'Partner Finto', oggetto: 'Erasmus+ KA2', testo: 'Ciao, entrate nel consorzio?', data: '2026-12-21T09:00:00Z' }] });
+  if (req.method === 'POST' && req.url === '/api/v1/posta/rispondi') { let s = ''; req.on('data', c => s += c); req.on('end', () => { risposte.push(JSON.parse(s)); fine(200, { id: 'r1' }); }); return; }
+  fine(404, {});
+});
+await new Promise(r => finta.listen(0, '127.0.0.1', r));
+await chiama('POST', `${O}/collegamenti`, { nome: 'JazzGrant', url: `http://127.0.0.1:${finta.address().port}`, chiave: 'chiave-grant' });
+assert.ok((await chiama('POST', `${O}/posta/aggiorna`, {})).nuovi >= 1);
+assert.equal((await chiama('POST', `${O}/posta/aggiorna`, {})).nuovi, 0, 'lo stesso messaggio non si duplica');
+const fg = (await chiama('GET', `${O}/posta?canale=app&conto=JazzGrant`)).fili[0];
+assert.match(fg.filo, /^app:\d+:gmail:t9$/);
+await chiama('POST', `${O}/posta/invia`, { canale: 'app', filo: fg.filo, testo: 'Sì, volentieri.' });
+assert.deepEqual(risposte[0], { filo: 'gmail:t9', testo: 'Sì, volentieri.', oggetto: null });
+assert.equal((await chiama('GET', `${O}/posta/filo/${encodeURIComponent(fg.filo)}`)).messaggi.length, 2);
+const stati = await chiama('GET', `${O}/collegamenti`);
+assert.equal(stati.find(c => c.nome === 'JazzGrant').posta_stato, 'ok');
+assert.equal(stati.find(c => c.nome === 'JazzGrant finto').posta_stato, 'non raggiungibile');
+finta.close();
+const data = await chiama('GET', '/v1/posta', undefined, { senzaCookie: true, headers: { authorization: `Bearer ${kBrain}` } });
+assert.ok(data.messaggi.every(m => m.canale !== 'app' && m.canale !== 'jazz'), 'non ripassa la posta delle app');
+passo('inbox unica con le app Jazz: posta letta da una finta JazzGrant senza doppioni, risposta che torna all\'app, stato del collegamento');
 
 await chiama('POST', '/auth/esci', {});
 await chiama('GET', '/org', undefined, { atteso: 401 });

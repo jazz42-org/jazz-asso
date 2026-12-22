@@ -46,8 +46,8 @@ function ScegliDocumenti({ scelti, cambia }) {
 
 function Rispondi({ filo, ultimo, fatto }) {
   const { org } = useOrg();
-  const fonte = fonteDi(filo.filo), risposte = useDati(`/org/${org.slug}/risposte`);
-  const [testo, setTesto] = useState(''), [nota, setNota] = useState(fonte === 'jazz' || fonte === 'app'), [allegati, setAllegati] = useState([]), [vediDoc, setVediDoc] = useState(false);
+  const fonte = fonteDi(filo.filo), rispondibile = fonte !== 'jazz' && (fonte !== 'app' || /^app:\d+:/.test(filo.filo)), risposte = useDati(`/org/${org.slug}/risposte`);
+  const [testo, setTesto] = useState(''), [nota, setNota] = useState(!rispondibile), [allegati, setAllegati] = useState([]), [vediDoc, setVediDoc] = useState(false);
   const [bozza, setBozza] = useState(null), [errore, setErrore] = useState(''), [attesa, setAttesa] = useState('');
   const conto = filo.messaggi.find(m => m.canale !== 'jazz')?.conto, a = [...filo.messaggi].reverse().find(m => m.verso === 'entra' && m.canale !== 'jazz')?.da;
   const ai = async () => {
@@ -66,7 +66,7 @@ function Rispondi({ filo, ultimo, fatto }) {
   return (
     <form className="rispondi" onSubmit={manda}>
       <div className="rispondi__barra">
-        {fonte !== 'jazz' && fonte !== 'app' && <div className="schede schede--piccole" role="tablist">
+        {rispondibile && <div className="schede schede--piccole" role="tablist">
           <button type="button" role="tab" className="scheda" aria-selected={!nota} onClick={() => setNota(false)}><Logo di={fonte} />Rispondi</button>
           <button type="button" role="tab" className="scheda" aria-selected={nota} onClick={() => setNota(true)}><Logo di="jazz" />Nota interna</button></div>}
         {!nota && <button type="button" className="btn btn--piccolo" onClick={ai} disabled={!!attesa}><Logo di="ai" />{attesa === 'bozza' ? 'Scrivo…' : 'Bozza AI'}</button>}

@@ -1,5 +1,6 @@
 // Inbox condivisa: Gmail (più account), Telegram, WhatsApp, note interne Jazz e messaggi delle altre app Jazz, in un solo posto.
 import { Errore, testo, scelta, id, rotta } from '../http.js';
+import { sincronizzaApp, chiamaApp } from './brain.js';
 import { costruisciEmail, leggiGmail, leggiOutlook, rispondereDaSoli, b64url } from '../../logica/posta.js';
 import { leggiConnettore, tokenGoogle, tokenOutlook, chiediAi, salvaMessaggio } from './connettori.js';
 import { nomeCompleto } from './asso.js';
@@ -66,6 +67,15 @@ export async function invia(env, db, org, m) {
       if (up.id) await manda({ type: 'document', document: { id: up.id, filename: f.nome } });
     }
     esterno = r.messages[0].id; filo = `whatsapp:${a}`;
+  } else if (m.canale === 'app') {
+    // Risposta a un filo di un'app collegata: la manda l'app stessa (JazzGrant, JazzDonor), con i suoi canali.
+    const [, cid, suo] = (filo || '').match(/^app:(\d+):(.+)$/) || [];
+    const c = cid && await db.prepare('SELECT * FROM collegamenti WHERE id = ? AND org_id = ?').bind(Number(cid), org.id).first();
+    if (!c) throw new Errore("Questa app non riceve risposte da qui: collegala nel Brain, App Jazz collegate.", 409);
+    let r; try { r = await chiamaApp(env, org.id, c, '/api/v1/posta/rispondi', { filo: suo, testo: m.testo, oggetto: m.oggetto }); } catch { throw new Errore(`${c.nome} non risponde: riprova tra poco.`, 502); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.id) throw new Errore(`${c.nome} non ha mandato la risposta: ${j.errore || r.status}.`, 502);
+    esterno = `${c.id}:${j.id}`; m.conto = c.nome;
   } else if (m.canale !== 'jazz') throw new Errore('Da qui non si scrive su questo canale.');
   // Le note interne (canale jazz) restano nel filo: le vede solo la squadra.
   return salvaMessaggio(db, org.id, { canale: m.canale, conto: m.conto || '', filo: filo || `jazz:${crypto.randomUUID()}`, esterno_id: esterno, verso: 'esce', a: m.a, oggetto: m.oggetto, testo: m.testo,
@@ -118,6 +128,8 @@ export async function sincronizzaTutto(env) {
   for (const r of ms) await sincronizzaOutlook(env, env.DB, r, r.tipo.slice(8)).catch(e => console.error('[outlook]', r.slug, e.message));
   const { results } = await env.DB.prepare("SELECT c.tipo, o.* FROM connettori c JOIN organizzazioni o ON o.id = c.org_id WHERE c.tipo LIKE 'google:%'").all();
   for (const r of results) await sincronizzaGmail(env, env.DB, r, r.tipo.slice(7)).catch(e => console.error('[gmail]', r.slug, e.message));
+  const { results: app } = await env.DB.prepare('SELECT DISTINCT o.* FROM collegamenti c JOIN organizzazioni o ON o.id = c.org_id').all();
+  for (const o of app) await sincronizzaApp(env, env.DB, o).catch(e => console.error('[app]', o.slug, e.message));
 }
 
 // --- Rotte ---
@@ -150,7 +162,7 @@ rotta('POST', '/api/org/:slug/posta/filo/:f/archivia', 'scrive', async ({ db, or
   return { ok: true };
 });
 rotta('POST', '/api/org/:slug/posta/invia', 'scrive', async ({ env, db, org, corpo, utente }) => {
-  const canale = scelta(corpo.canale, ['gmail', 'outlook', 'telegram', 'whatsapp', 'jazz'], 'Canale');
+  const canale = scelta(corpo.canale, ['gmail', 'outlook', 'telegram', 'whatsapp', 'jazz', 'app'], 'Canale');
   const m = { canale, conto: testo(corpo.conto, 'account', { max: 200 }), a: testo(corpo.a, 'destinatario', { max: 500 }), oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }),
     testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 50_000 }), filo: testo(corpo.filo, 'conversazione', { max: 200 }), allegati: Array.isArray(corpo.allegati) ? corpo.allegati : [],
     utente_id: utente.id, rispondeA: testo(corpo.rispondeA, 'messaggio', { max: 500 }) };
@@ -163,6 +175,7 @@ rotta('POST', '/api/org/:slug/posta/aggiorna', 'org', async ({ env, db, org }) =
   let nuovi = 0;
   for (const r of (await db.prepare("SELECT tipo FROM connettori WHERE org_id = ? AND (tipo LIKE 'google:%' OR tipo LIKE 'outlook:%')").bind(org.id).all()).results)
     nuovi += r.tipo.startsWith('google:') ? await sincronizzaGmail(env, db, org, r.tipo.slice(7)) : await sincronizzaOutlook(env, db, org, r.tipo.slice(8));
+  nuovi += await sincronizzaApp(env, db, org);
   return { nuovi };
 });
 // Allegato di un'email arrivata: si prende da Gmail solo quando serve.
@@ -249,4 +262,20 @@ rotta('POST', '/api/v1/messaggi', 'app', async ({ db, org, corpo }) => {
   const mid = await salvaMessaggio(db, org.id, { canale: 'app', conto: app, filo: `app:${app}:${testo(corpo.filo, 'filo', { max: 100 }) || crypto.randomUUID()}`, da_nome: app,
     oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }), testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 20_000 }), email: testo(corpo.email, 'email', { max: 200 }) });
   return { id: mid };
+});
+
+// Lo stesso protocollo dal lato di chi dà la posta (PROTOCOLLO-POSTA.md): un'altra app Jazz legge i messaggi arrivati e risponde.
+// Non passa i messaggi che vengono a loro volta da app collegate, così due app non si rimandano la stessa posta.
+rotta('GET', '/api/v1/posta', 'app', async ({ db, org, url }) => {
+  const dopo = url.searchParams.get('dopo') || '0000';
+  const { results } = await db.prepare(`SELECT id, filo, canale, da, da_nome, oggetto, testo, data FROM messaggi
+    WHERE org_id = ? AND verso = 'entra' AND canale NOT IN ('app', 'jazz') AND data > ? ORDER BY data LIMIT 100`).bind(org.id, dopo).all();
+  return { messaggi: results.map(m => ({ ...m, id: String(m.id) })) };
+});
+rotta('POST', '/api/v1/posta/rispondi', 'app', async ({ env, db, org, corpo }) => {
+  const filo = testo(corpo.filo, 'filo', { obbligatorio: true, max: 200 });
+  const ultimo = await db.prepare("SELECT canale, conto, da FROM messaggi WHERE org_id = ? AND filo = ? AND canale NOT IN ('app', 'jazz') ORDER BY data DESC LIMIT 1").bind(org.id, filo).first();
+  if (!ultimo) throw new Errore('Conversazione non trovata.', 404);
+  return { id: String(await invia(env, db, org, { canale: ultimo.canale, conto: ultimo.conto, a: ultimo.da, filo, testo: testo(corpo.testo, 'testo', { obbligatorio: true, max: 50_000 }),
+    oggetto: testo(corpo.oggetto, 'oggetto', { max: 300 }) })) };
 });
