@@ -17,15 +17,15 @@ const errore = (stato, msg) => Object.assign(new Error(msg), { stato });
 // chiavi: { claude: { chiave }, gemini: { chiave, gratuita }, altro: { url, chiave, modello } ... } dell'associazione.
 // I modelli usabili: i noti dei fornitori con la chiave, più il modello del servizio compatibile.
 export function disponibili(chiavi) {
-  return [...Object.keys(MODELLI).filter(m => chiavi[dividi(m)[0]]), ...(chiavi.altro?.modello ? [`altro/${chiavi.altro.modello}`] : [])];
+  return [...Object.keys(MODELLI).filter(m => chiavi[dividi(m)[0]] && usabile(m, chiavi)), ...(chiavi.altro?.modello ? [`altro/${chiavi.altro.modello}`] : [])];
 }
-// Con la chiave gratuita di Gemini Google può usare i testi: mai per posta e dati di soci, quindi qui non si usa da sola.
+// Con la chiave gratuita di Gemini Google può usare i testi: mai per posta e dati di soci, quindi qui non si usa, nemmeno se era stata scelta.
 const usabile = (m, chiavi) => !(dividi(m)[0] === 'gemini' && chiavi.gemini?.gratuita);
 // Dal più economico; un modello senza prezzo (il servizio compatibile) va in fondo.
 export function inOrdine(chiavi, caratteri, scelto) {
-  if (scelto && scelto !== 'auto') return [scelto];
+  if (scelto && scelto !== 'auto' && usabile(scelto, chiavi)) return [scelto];
   const entrata = caratteri / 3.5, uscita = 2000, costo = m => MODELLI[m] ? (entrata * MODELLI[m].prezzo[0] + uscita * MODELLI[m].prezzo[1]) / 1e6 : Infinity;
-  return disponibili(chiavi).filter(m => usabile(m, chiavi)).sort((a, b) => costo(a) - costo(b));
+  return disponibili(chiavi).sort((a, b) => costo(a) - costo(b));
 }
 
 const compatibileOpenai = url => ({ chiave, m, sistema, testo }) => ({
@@ -73,6 +73,7 @@ export async function provaChiave(fornitore, d) {
 // chiedi(chiavi, { sistema, testo, modello }) -> testo. Se un modello è giù o senza credito si passa al prossimo.
 export async function chiedi(chiavi, o) {
   const prova = inOrdine(chiavi, (o.sistema || '').length + o.testo.length, o.modello);
+  if (!prova.length && chiavi.gemini?.gratuita) throw errore(503, "La chiave gratuita di Gemini non si usa per i dati dei soci: in Impostazioni, Connettori, metti una chiave a pagamento o un altro fornitore.");
   if (!prova.length) throw errore(503, "AI non collegata: aggiungi la chiave di un fornitore in Impostazioni, Connettori.");
   for (const [i, m] of prova.entries()) {
     try { return { testo: await chiediA(chiavi, m, o), modello: MODELLI[m]?.nome || dividi(m)[1] }; }

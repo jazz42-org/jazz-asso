@@ -12,7 +12,7 @@ function Chiedi() {
     <section className="foglio">
       <h2>Chiedi ai documenti</h2>
       <form className="modulo" onSubmit={m.manda}>
-        <Campo etichetta="Domanda" aiuto="Per esempio: chi approva il bilancio? Quanto dura il consiglio direttivo?"><textarea rows={2} required maxLength={1000} {...m.campo('domanda')} /></Campo>
+        <Campo etichetta="Domanda" aiuto="Per esempio: chi approva il bilancio? Quanto dura il consiglio direttivo? I documenti di persone, pagamenti, cariche, sport e posta restano fuori."><textarea rows={2} required maxLength={1000} {...m.campo('domanda')} /></Campo>
         <Errore testo={m.errore} />
         <div className="modulo__azioni"><Invia attesa={m.attesa}>Chiedi</Invia></div>
       </form>

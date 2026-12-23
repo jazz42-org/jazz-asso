@@ -10,8 +10,7 @@
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="preload" href="/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <meta name="theme-color" content="#13284a">
-  <!-- Tema: chiaro di default, scuro a scelta (jazz-tema, condivisa dalle app Jazz), anche ?tema=scuro -->
-  <script>var ok = ['chiaro','scuro','sistema'], u = new URLSearchParams(location.search).get('tema'), t = ok.indexOf(u) >= 0 ? u : (ok.indexOf(localStorage.getItem('jazz-tema')) >= 0 ? localStorage.getItem('jazz-tema') : 'chiaro'); document.documentElement.dataset.tema = t === 'sistema' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'scuro' : 'chiaro') : t;</script>
+  <script src="/tema.js"></script>
 </head>
 <body>
   <div id="radice"></div>

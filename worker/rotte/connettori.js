@@ -17,7 +17,7 @@ export async function leggiConnettore(env, db, orgId, tipo) {
   const r = await db.prepare('SELECT dati, pubblico FROM connettori WHERE org_id = ? AND tipo = ?').bind(orgId, tipo).first();
   return r && { ...(await decifra(env, r.dati, contesto(orgId, tipo))), pubblico: JSON.parse(r.pubblico) };
 }
-async function salvaConnettore(env, db, orgId, tipo, dati, pubblico) {
+export async function salvaConnettore(env, db, orgId, tipo, dati, pubblico) {
   await db.prepare(`INSERT INTO connettori (org_id, tipo, dati, pubblico) VALUES (?1, ?2, ?3, ?4)
     ON CONFLICT (org_id, tipo) DO UPDATE SET dati = ?3, pubblico = ?4, creato = datetime('now')`)
     .bind(orgId, tipo, await cifra(env, dati, contesto(orgId, tipo)), JSON.stringify(pubblico)).run();

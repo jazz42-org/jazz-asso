@@ -9,6 +9,18 @@ import './rotte/connettori.js';
 import './rotte/brain.js';
 import { sincronizzaTutto } from './rotte/posta.js';
 
+// Il corpo si legge contando i byte: oltre il massimo ci si ferma, anche senza content-length (invio a pezzi).
+const MAX_JSON = 8 * 1024 * 1024, MAX_PUBBLICO = 64 * 1024; // 8 MB bastano per un CSV da 2 milioni di caratteri; senza accesso si mandano solo moduli brevi
+async function leggiCorpo(req, max) {
+  if (!req.body) return new Uint8Array();
+  const pezzi = []; let n = 0;
+  const r = req.body.getReader();
+  for (let x = await r.read(); !x.done; x = await r.read()) { n += x.value.length; if (n > max) { await r.cancel().catch(() => {}); return null; } pezzi.push(x.value); }
+  const tutto = new Uint8Array(n); let i = 0; for (const p of pezzi) { tutto.set(p, i); i += p.length; }
+  return tutto;
+}
+const troppo = () => json({ errore: 'Dati troppo grandi.' }, 413);
+
 // --- Smistamento ---
 async function api(req, env) {
   const url = new URL(req.url), db = env.DB;
@@ -16,25 +28,6 @@ async function api(req, env) {
   if (!r) return json({ errore: 'Pagina non trovata.' }, 404);
   const p = url.pathname.match(r.re).groups || {};
   const ctx = { req, env, db, url, p, corpo: {} };
-  // Chi scrive manda JSON: un modulo di un altro sito non può farlo senza permesso (difesa CSRF insieme a SameSite=Lax).
-  if (r.file) {
-    // I file arrivano grezzi, con il nome in un'intestazione che un modulo di un altro sito non può aggiungere (difesa CSRF).
-    const nome = req.headers.get('x-jazz-file');
-    if (!nome) return json({ errore: 'Richiesta non valida.' }, 415);
-    if (Number(req.headers.get('content-length')) > MAX_FILE) return json({ errore: 'Il file supera i 20 MB.' }, 413);
-    const byte = new Uint8Array(await req.arrayBuffer());
-    if (!byte.length) return json({ errore: 'Il file è vuoto.' }, 400);
-    if (byte.length > MAX_FILE) return json({ errore: 'Il file supera i 20 MB.' }, 413);
-    ctx.file = { byte, nome: decodeURIComponent(nome).replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200), mime: req.headers.get('content-type') || 'application/octet-stream' };
-  } else if (r.grezzo) {
-    // Webhook di Telegram e WhatsApp: il corpo serve intero per controllare la firma, la rotta lo verifica da sé.
-    ctx.grezzo = await req.text();
-    try { ctx.corpo = JSON.parse(ctx.grezzo || '{}'); } catch { ctx.corpo = {}; }
-  } else if (req.method === 'POST' || req.method === 'PUT') { // DELETE da un altro sito richiede comunque il permesso CORS
-    if (!(req.headers.get('content-type') || '').startsWith('application/json')) return json({ errore: 'Richiesta non valida.' }, 415);
-    ctx.corpo = await req.json().catch(() => null);
-    if (!ctx.corpo || typeof ctx.corpo !== 'object') return json({ errore: 'Dati non validi.' }, 400);
-  }
   if (r.livello === 'app') {
     const t = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
     const k = t && await db.prepare('SELECT id, org_id, ambiti FROM chiavi_app WHERE hash = ?').bind(await auth.sha(t)).first();
@@ -55,6 +48,31 @@ async function api(req, env) {
       if (r.livello === 'admin' && !admin) return json({ errore: "Solo l'amministratore può farlo." }, 403);
       if (r.livello === 'scrive' && ctx.utente.ruolo === 'lettore') return json({ errore: 'Hai accesso in sola lettura.' }, 403);
     }
+  }
+  // Il corpo si legge solo dopo aver controllato chi scrive: chi non può entrare non occupa memoria. Senza accesso il massimo è più basso.
+  const max = r.livello === 'pubblico' && !r.grezzo ? MAX_PUBBLICO : MAX_JSON;
+  // Chi scrive manda JSON: un modulo di un altro sito non può farlo senza permesso (difesa CSRF insieme a SameSite=Lax).
+  if (r.file) {
+    // I file arrivano grezzi, con il nome in un'intestazione che un modulo di un altro sito non può aggiungere (difesa CSRF).
+    const nome = req.headers.get('x-jazz-file');
+    if (!nome) return json({ errore: 'Richiesta non valida.' }, 415);
+    if (Number(req.headers.get('content-length')) > MAX_FILE) return json({ errore: 'Il file supera i 20 MB.' }, 413);
+    const byte = await leggiCorpo(req, MAX_FILE);
+    if (!byte) return json({ errore: 'Il file supera i 20 MB.' }, 413);
+    if (!byte.length) return json({ errore: 'Il file è vuoto.' }, 400);
+    ctx.file = { byte, nome: decodeURIComponent(nome).replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200), mime: req.headers.get('content-type') || 'application/octet-stream' };
+  } else if (r.grezzo) {
+    // Webhook di Telegram e WhatsApp: il corpo serve intero per controllare la firma, la rotta lo verifica da sé.
+    const byte = await leggiCorpo(req, max);
+    if (!byte) return troppo();
+    ctx.grezzo = new TextDecoder().decode(byte);
+    try { ctx.corpo = JSON.parse(ctx.grezzo || '{}'); } catch { ctx.corpo = {}; }
+  } else if (req.method === 'POST' || req.method === 'PUT') { // DELETE da un altro sito richiede comunque il permesso CORS
+    if (!(req.headers.get('content-type') || '').startsWith('application/json')) return json({ errore: 'Richiesta non valida.' }, 415);
+    const byte = await leggiCorpo(req, max);
+    if (!byte) return troppo();
+    try { ctx.corpo = JSON.parse(new TextDecoder().decode(byte)); } catch { ctx.corpo = null; }
+    if (!ctx.corpo || typeof ctx.corpo !== 'object') return json({ errore: 'Dati non validi.' }, 400);
   }
   const esito = await r.f(ctx);
   return esito instanceof Response ? esito : json(esito);

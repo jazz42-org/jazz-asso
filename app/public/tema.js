@@ -1,0 +1,3 @@
+// Tema prima del primo disegno (niente lampo bianco): chiaro di default, scuro a scelta (jazz-tema, condivisa dalle app Jazz), anche ?tema=scuro.
+// In un file e non dentro index.html: la Content-Security-Policy accetta solo script di JazzAsso.
+var ok = ['chiaro','scuro','sistema'], u = new URLSearchParams(location.search).get('tema'), t = ok.indexOf(u) >= 0 ? u : (ok.indexOf(localStorage.getItem('jazz-tema')) >= 0 ? localStorage.getItem('jazz-tema') : 'chiaro'); document.documentElement.dataset.tema = t === 'sistema' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'scuro' : 'chiaro') : t;

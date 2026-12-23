@@ -33,6 +33,9 @@ export function leggiCsv(testo) {
   return righe.filter(r => r.some(x => x.trim()));
 }
 
+// Per Excel in italiano: punto e virgola, tutto tra virgolette. Un testo che comincia come una formula riceve un apostrofo davanti, così il foglio non la esegue.
+export const scriviCsv = righe => righe.map(r => r.map(x => `"${String(x ?? '').replace(/^(?=\s*[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`).join(';')).join('\r\n');
+
 // 01/02/1990 o 1990-02-01 → 1990-02-01
 const data = s => {
   s = s.trim(); if (!s) return null;

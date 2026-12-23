@@ -58,13 +58,23 @@ rotta('DELETE', '/api/org/:slug/documenti/:did', 'scrive', async ({ env, db, org
   return { ok: true };
 });
 
+// Si saltano dichiarazione, DOCTYPE e commenti uno alla volta: con un'espressione regolare sola il tempo esplode quando i commenti sono tanti.
+function eSvg(t) {
+  for (t = t.trimStart(); ; t = t.trimStart()) {
+    const fine = t.startsWith('<!--') ? '-->' : /^<(\?xml|!DOCTYPE)/i.test(t) ? '>' : null;
+    if (!fine) return /^<svg[\s>]/i.test(t);
+    const i = t.indexOf(fine, 4);
+    if (i < 0) return false;
+    t = t.slice(i + fine.length);
+  }
+}
 // Logo dell'ente: PNG, JPG, WebP o SVG fino a 2 MB, riconosciuto dai byte e non dal nome.
 export function tipoLogo(b) {
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return ['png', 'image/png'];
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return ['jpg', 'image/jpeg'];
   const inizio = new TextDecoder('latin1').decode(b.subarray(0, 12));
   if (inizio.startsWith('RIFF') && inizio.slice(8, 12) === 'WEBP') return ['webp', 'image/webp'];
-  if (/^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(new TextDecoder().decode(b.subarray(0, 4096)))) return ['svg', 'image/svg+xml'];
+  if (eSvg(new TextDecoder().decode(b.subarray(0, 4096)))) return ['svg', 'image/svg+xml'];
   return null;
 }
 rotta('POST', '/api/org/:slug/logo', 'scrive', async ({ env, db, org, file, url }) => {

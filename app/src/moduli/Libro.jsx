@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { Link } from '../router.jsx';
 import { useOrg, useDati, Stati, Testata, Scrive, Campo, Finestra, useModulo, Errore, Invia, ScegliPersona, dataBreve, oggiISO } from '../ui.jsx';
+import { scriviCsv } from '../../../logica/csv.js';
 import { useProprieta, ValoreProprieta, CampoProprieta, GestisciProprieta } from '../Proprieta.jsx';
 
 // I valori delle proprietà a scelta di una voce del libro.
@@ -16,8 +17,6 @@ function ValoriVoce({ voce, proprieta, fatto }) {
     </form>);
 }
 
-const csv = righe => righe.map(r => r.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
-
 export default function Libro() {
   const { org } = useOrg();
   const l = useDati(`/org/${org.slug}/libro`);
@@ -30,7 +29,7 @@ export default function Libro() {
   const scarica = () => {
     const righe = [['Numero', 'Nome', 'Data di nascita', 'Indirizzo', 'Ammissione', 'Recesso', 'Motivo'], ...(l.dati || []).map(v => [v.numero, v.nome, v.data_nascita, v.indirizzo, v.ammissione, v.recesso, v.motivo])];
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv(righe)], { type: 'text/csv' }));
+    a.href = URL.createObjectURL(new Blob(['\uFEFF' + scriviCsv(righe)], { type: 'text/csv' }));
     a.download = `libro-soci-${org.slug}-${oggiISO()}.csv`; a.click();
   };
   return (

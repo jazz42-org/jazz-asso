@@ -14,6 +14,8 @@ test('email MIME: accenti nell\'oggetto, allegati, niente intestazioni iniettate
   const corpo = m.split('\r\n\r\n')[2].split('\r\n--')[0].replace(/\r\n/g, '');
   assert.equal(dec(corpo), 'Ciao Anna, à bientôt');
   const semplice = costruisciEmail({ da: 'a@esempio.it', a: 'b@esempio.it', oggetto: 'Re: ciao', testo: 'ok', rispondeA: '<x@mail>' });
+  assert.ok(!/Auto-Submitted/.test(semplice));
+  assert.match(costruisciEmail({ da: 'a@esempio.it', a: 'b@esempio.it', oggetto: 'Ricevuto', testo: 'ok', automatica: true }), /\r\nAuto-Submitted: auto-replied\r\n/);
   assert.match(semplice, /In-Reply-To: <x@mail>\r\nReferences: <x@mail>/); assert.match(semplice, /text\/plain; charset=UTF-8/);
 });
 test('lettura di un messaggio Gmail e regole della risposta automatica', () => {

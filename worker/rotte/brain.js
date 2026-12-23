@@ -9,9 +9,10 @@ import { chiediAi, salvaMessaggio } from './connettori.js';
 const opzioni = org => JSON.parse(org.opzioni || '{}');
 const contesto = (orgId, cid) => `org:${orgId}:collegamento:${cid}`;
 // shortcut: carica in memoria tutti i testi dell'ente; oltre qualche centinaio di documenti serve un indice (FTS5 o Vectorize).
+// Questi documenti non vanno mai all'AI né alle altre app.
 const PRIVATI = ['persona', 'pagamento', 'sport', 'posta', 'carica'];
 // I primi 200.000 caratteri di ogni documento: centinaia di documenti grandi stanno comunque nella memoria del Worker.
-const testiDi = async (db, orgId) => (await db.prepare("SELECT id, nome, ambito, substr(testo, 1, 200000) AS testo FROM documenti WHERE org_id = ? AND length(coalesce(testo, '')) > 20 ORDER BY creato DESC LIMIT 400").bind(orgId).all()).results;
+const testiDi = async (db, orgId) => (await db.prepare("SELECT id, nome, ambito, substr(testo, 1, 200000) AS testo FROM documenti WHERE org_id = ? AND length(coalesce(testo, '')) > 20 AND ambito NOT IN (SELECT value FROM json_each(?)) ORDER BY creato DESC LIMIT 400").bind(orgId, JSON.stringify(PRIVATI)).all()).results;
 
 // Chiamata a un'app collegata, con la sua chiave. 5 secondi al massimo.
 export async function chiamaApp(env, orgId, c, percorso, dati) {
@@ -74,7 +75,7 @@ rotta('POST', '/api/org/:slug/brain/chiedi', 'org', async ({ env, db, org, corpo
 // Quello che le altre app Jazz leggono: solo i pezzi migliori, mai i documenti delle persone, dei pagamenti, delle cariche e della posta.
 rotta('GET', '/api/v1/brain/cerca', 'app', async ({ db, org, url }) => {
   const q = testo(url.searchParams.get('q'), 'q', { obbligatorio: true, max: 1000 });
-  const docs = (await testiDi(db, org.id)).filter(d => !PRIVATI.includes(d.ambito));
+  const docs = await testiDi(db, org.id);
   return { ente: org.nome, pezzi: migliori(docs, q, 5).map(p => ({ nome: p.nome, testo: p.testo })) };
 }, { ambito: 'memoria' });
 
@@ -126,7 +127,7 @@ rotta('POST', '/api/org/:slug/pif/bozza', 'scrive', async ({ env, db, org, url }
   const l = lingua(url), attuale = await pifDi(db, org, l);
   const da = attuale.sezioni.filter(s => s.ai && s.stato !== 'rivista');
   if (!da.length) return attuale;
-  const docs = (await testiDi(db, org.id)).filter(d => !['persona', 'pagamento', 'sport', 'posta'].includes(d.ambito));
+  const docs = await testiDi(db, org.id);
   const visti = new Map();
   for (const s of SEZIONI.filter(x => x.ai)) for (const p of migliori(docs, `${s.it} ${s.ai}`, 4)) visti.set(`${p.id}:${p.pezzo}`, p);
   // le istruzioni sono in inglese, i documenti spesso in italiano: se le parole non bastano, l'inizio dei documenti più recenti

@@ -9,8 +9,8 @@ const pulisci = s => String(s ?? '').replace(/[\r\n]+/g, ' ').trim(); // niente 
 const righe76 = s => s.replace(/.{1,76}/g, '$&\r\n');
 
 // { da, a, oggetto, testo, html, rispondeA, riferimenti, allegati: [{ nome, mime, byte }] } -> testo MIME. Con html: testo e html insieme (multipart/alternative).
-export function costruisciEmail({ da, a, cc, oggetto, testo, html, rispondeA, riferimenti, allegati = [] }, confine = 'jazz' + Math.random().toString(36).slice(2)) {
-  const h = [`From: ${pulisci(da)}`, `To: ${pulisci(a)}`, ...(cc ? [`Cc: ${pulisci(cc)}`] : []), `Subject: ${intestazione(pulisci(oggetto))}`, 'MIME-Version: 1.0',
+export function costruisciEmail({ da, a, cc, oggetto, testo, html, rispondeA, riferimenti, allegati = [], automatica = false }, confine = 'jazz' + Math.random().toString(36).slice(2)) {
+  const h = [`From: ${pulisci(da)}`, `To: ${pulisci(a)}`, ...(cc ? [`Cc: ${pulisci(cc)}`] : []), `Subject: ${intestazione(pulisci(oggetto))}`, 'MIME-Version: 1.0', ...(automatica ? ['Auto-Submitted: auto-replied'] : []), // gli altri risponditori non rispondono a loro volta
     ...(rispondeA ? [`In-Reply-To: ${pulisci(rispondeA)}`, `References: ${pulisci(riferimenti || rispondeA)}`] : [])];
   const parte = (tipo, t) => [`Content-Type: ${tipo}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '', righe76(b64(enc.encode(t || '')))];
   const alt = confine + 'a';

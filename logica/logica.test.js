@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ammetti, recedi, sociAl, sociNellAnno } from './libro.js';
 import { centesimi, prossimaRicevuta, avvisoContanti, statoQuote, validaPagamento } from './quote.js';
 import { calcolaScadenze } from './scadenze.js';
-import { personeDaCsv } from './csv.js';
+import { personeDaCsv, scriviCsv, leggiCsv } from './csv.js';
 import { moduli } from './ente.js';
 
 test('libro soci: numeri progressivi, mai riusati, una sola voce aperta', () => {
@@ -185,4 +185,9 @@ test('solleciti e calendario .ics', () => {
   assert.match(c, /SUMMARY:Registro\\; attività sportive/);
   assert.match(c, /X-WR-CALNAME:Scadenze Circolo\\, Finto/);
   assert.ok(c.split('\r\n').every(r => r.length <= 75));
+});
+
+test('CSV scaricato: un testo che comincia come una formula resta testo', () => {
+  const r = leggiCsv(scriviCsv([['Nome', 'Indirizzo'], ['=1+1', '+39'], ['@x', ' -2'], ['Anna; "Finta"', 'Via A-B = 1'], [12, null]]));
+  assert.deepEqual(r, [['Nome', 'Indirizzo'], ["'=1+1", "'+39"], ["'@x", "' -2"], ['Anna; "Finta"', 'Via A-B = 1'], ['12', '']]);
 });

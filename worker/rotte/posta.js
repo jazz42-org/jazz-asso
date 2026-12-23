@@ -62,7 +62,7 @@ export async function invia(env, db, org, m) {
   const html = email && (m.html || firma) ? `<div dir="ltr">${m.html || inHtml(m.testo)}</div>${firma ? `<br>\n<div class="gmail_signature">${firma.html}</div>` : ''}` : null;
   const testoFirmato = firma ? `${m.testo}\n\n-- \n${firma.testo}` : m.testo;
   if (m.canale === 'gmail') {
-    const raw = costruisciEmail({ da: `${org.nome} <${m.conto}>`, a: m.a, oggetto: m.oggetto || `Messaggio da ${org.nome}`, testo: testoFirmato, html, rispondeA: m.rispondeA, allegati });
+    const raw = costruisciEmail({ da: `${org.nome} <${m.conto}>`, a: m.a, oggetto: m.oggetto || `Messaggio da ${org.nome}`, testo: testoFirmato, html, rispondeA: m.rispondeA, allegati, automatica: m.automatica });
     const r = await fetch(`${GMAIL}/messages/send`, { method: 'POST', headers: { authorization: 'Bearer ' + await tokenGoogle(env, db, org.id, m.conto), 'content-type': 'application/json' },
       body: JSON.stringify({ raw: b64url(new TextEncoder().encode(raw)), ...(filo?.startsWith('gmail:') ? { threadId: filo.slice(6) } : {}) }) }).then(x => x.json());
     if (!r.id) throw new Errore(`Gmail non ha mandato il messaggio: ${r.error?.message || 'riprova'}.`, 502);
@@ -148,7 +148,7 @@ export async function dopoArrivo(env, db, org, mid, { automatico = false, pubbli
   if (recente) return;
   // shortcut: la lingua si conosce solo dopo la traduzione; finché manca, il testo per le altre lingue va sotto quello italiano.
   const testoAuto = auto.altre ? `${auto.it}\n\n---\n\n${auto.altre}` : auto.it;
-  const id = await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: `Abbiamo ricevuto il tuo messaggio, ${org.nome}`, testo: testoAuto, filo: m.filo }).catch(e => console.error('[risposta automatica]', e.message));
+  const id = await invia(env, db, org, { canale: m.canale, conto: m.conto, a: m.da, oggetto: `Abbiamo ricevuto il tuo messaggio, ${org.nome}`, testo: testoAuto, filo: m.filo, automatica: true }).catch(e => console.error('[risposta automatica]', e.message));
   // segnata automatica: non conta come risposta, il filo resta "Da rispondere"
   if (id) await db.prepare('UPDATE messaggi SET automatico = 1 WHERE id = ?').bind(id).run();
 }

@@ -33,6 +33,16 @@ rotta('POST', '/api/auth/primo', 'pubblico', async ctx => {
 });
 rotta('POST', '/api/auth/entra', 'pubblico', async ctx => entra(ctx, await auth.accedi(ctx.db, ctx.corpo.email, ctx.corpo.password, ctx.req.headers.get('cf-connecting-ip') || ''), !!ctx.corpo.resta));
 rotta('POST', '/api/auth/invito', 'pubblico', async ctx => entra(ctx, await auth.accettaInvito(ctx.db, ctx.corpo), false));
+// Cambiare password: serve quella attuale; le altre sessioni (altri computer) si chiudono, questa resta.
+rotta('PUT', '/api/io/password', 'utente', async ({ db, utente, corpo, req }) => {
+  const u = await db.prepare('SELECT hash FROM utenti WHERE id = ?').bind(utente.id).first();
+  if (!await auth.verificaPassword(String(corpo.attuale || ''), u.hash)) throw new Errore('La password attuale non è giusta.', 403);
+  auth.controllaPassword(corpo.nuova);
+  const questa = await auth.sha(auth.leggiCookie(req) || '');
+  await db.batch([db.prepare('UPDATE utenti SET hash = ? WHERE id = ?').bind(await auth.hashPassword(corpo.nuova), utente.id),
+    db.prepare('DELETE FROM sessioni WHERE utente_id = ? AND hash != ?').bind(utente.id, questa)]);
+  return { ok: true };
+});
 rotta('POST', '/api/auth/esci', 'pubblico', async ctx => {
   const t = auth.leggiCookie(ctx.req);
   if (t) await ctx.db.prepare('DELETE FROM sessioni WHERE hash = ?').bind(await auth.sha(t)).run();
@@ -46,6 +56,9 @@ rotta('GET', '/api/utenti', 'admin', async ({ db }) => {
   return results.map(u => ({ ...u, org: JSON.parse(u.org) }));
 });
 rotta('POST', '/api/inviti', 'admin', async ({ db, corpo, url }) => ({ link: `${url.origin}/invito?t=${await auth.creaInvito(db, corpo)}` }));
+// Inviti non ancora usati: si vedono e si revocano (il link smette di funzionare).
+rotta('GET', '/api/inviti', 'admin', async ({ db }) => (await db.prepare('SELECT id, email, ruolo, scade FROM inviti WHERE usato IS NULL AND scade > ? ORDER BY scade DESC').bind(Date.now()).all()).results);
+rotta('DELETE', '/api/inviti/:iid', 'admin', async ({ db, p }) => { await db.prepare('DELETE FROM inviti WHERE id = ? AND usato IS NULL').bind(id(p.iid)).run(); return { ok: true }; });
 rotta('PUT', '/api/utenti/:uid', 'admin', async ({ db, corpo, p, utente }) => {
   const uid = id(p.uid);
   if (uid === utente.id && (corpo.ruolo !== 'admin' || !corpo.attivo)) throw new Errore('Non puoi togliere a te stesso il ruolo di amministratore.');
