@@ -28,16 +28,19 @@ export function inOrdine(chiavi, caratteri, scelto) {
   return disponibili(chiavi).sort((a, b) => costo(a) - costo(b));
 }
 
-const compatibileOpenai = url => ({ chiave, m, sistema, testo }) => ({
+// Quanto può essere lunga una risposta, compreso il ragionamento del modello: per questo il doppio degli 8000 di Claude, qui sotto. Una risposta senza fine non consuma il credito dell'ente.
+// Il servizio compatibile (altro) resta senza: sui modelli piccoli un tetto più alto della loro memoria fa fallire la richiesta.
+const MAX_RISPOSTA = 16_000;
+const compatibileOpenai = (url, tetto) => ({ chiave, m, sistema, testo }) => ({
   url, headers: chiave ? { authorization: 'Bearer ' + chiave } : {},
-  body: { model: m, messages: [...(sistema ? [{ role: 'system', content: sistema }] : []), { role: 'user', content: testo }] },
+  body: { model: m, messages: [...(sistema ? [{ role: 'system', content: sistema }] : []), { role: 'user', content: testo }], ...tetto },
   leggi: d => d.choices?.[0]?.message?.content || '',
 });
 const RICHIESTA = {
   altro: x => compatibileOpenai(x.url.replace(/\/+$/, '') + '/chat/completions')(x),
   gemini: ({ chiave, m, sistema, testo }) => ({
     url: `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, headers: { 'x-goog-api-key': chiave },
-    body: { contents: [{ role: 'user', parts: [{ text: testo }] }], generationConfig: { temperature: 0.4 }, ...(sistema ? { systemInstruction: { parts: [{ text: sistema }] } } : {}) },
+    body: { contents: [{ role: 'user', parts: [{ text: testo }] }], generationConfig: { temperature: 0.4, maxOutputTokens: MAX_RISPOSTA }, ...(sistema ? { systemInstruction: { parts: [{ text: sistema }] } } : {}) },
     leggi: d => d.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '',
   }),
   claude: ({ chiave, m, sistema, testo }) => ({
@@ -48,8 +51,8 @@ const RICHIESTA = {
       return (d.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     },
   }),
-  openai: compatibileOpenai('https://api.openai.com/v1/chat/completions'),
-  openrouter: compatibileOpenai('https://openrouter.ai/api/v1/chat/completions'),
+  openai: compatibileOpenai('https://api.openai.com/v1/chat/completions', { max_completion_tokens: MAX_RISPOSTA }),
+  openrouter: compatibileOpenai('https://openrouter.ai/api/v1/chat/completions', { max_tokens: MAX_RISPOSTA }),
 };
 
 // Controlla una chiave con una richiesta che non consuma token.

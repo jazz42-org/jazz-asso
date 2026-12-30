@@ -13,3 +13,13 @@ test('AI: il più economico prima, Gemini gratuito escluso, ripiego sul prossimo
   assert.equal(r.testo, 'Bozza finta'); assert.equal(chiamate.length, 2);
   await assert.rejects(chiedi({}, { testo: 'x' }), /non collegata/);
 });
+test('AI: ogni fornitore ha un tetto alla lunghezza della risposta', async t => {
+  let corpo;
+  t.mock.method(globalThis, 'fetch', async (_, o) => { corpo = JSON.parse(o.body); return Response.json({}); });
+  const manda = async (f, m) => { await chiedi({ [f]: { chiave: 'k', url: 'https://x.example' } }, { testo: 'ciao', modello: `${f}/${m}` }); return corpo; };
+  assert.equal((await manda('openai', 'gpt-6-luna')).max_completion_tokens, 16_000);
+  assert.equal((await manda('openrouter', 'finto')).max_tokens, 16_000);
+  assert.equal((await manda('gemini', 'gemini-3.8-flash')).generationConfig.maxOutputTokens, 16_000);
+  assert.equal((await manda('claude', 'claude-haiku-5-5')).max_tokens, 8000);
+  assert.ok(!('max_tokens' in await manda('altro', 'llama')));
+});
