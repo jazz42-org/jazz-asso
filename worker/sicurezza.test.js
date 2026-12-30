@@ -98,6 +98,18 @@ test('corpo: chi non è entrato è rifiutato prima di leggerlo, e senza accesso 
   assert.equal((await api('POST', '/org', { nome: 'x'.repeat(200_000) }, { chi: admin })).stato, 400, 'con accesso si arriva al controllo dei campi');
 });
 
+test('account di posta: se il fornitore non dice l\'email non si collega niente', async t => {
+  const { api, admin, env, sqlite } = await conAdmin();
+  const o = (await api('POST', '/org', { nome: 'Amici Finti ODV', tipo: 'ets' }, { chi: admin })).j;
+  Object.assign(env, { MS_ID: 'finto', MS_SEGRETO: 'finto', GOOGLE_ID: 'finto', GOOGLE_SEGRETO: 'finto' });
+  t.mock.method(globalThis, 'fetch', async u => Response.json(/token$/.test(String(u)) ? { access_token: 'finto', refresh_token: 'finto' } : {}));
+  for (const chi of ['microsoft', 'google']) {
+    const { j } = await api('POST', `/org/${o.slug}/${chi}/collega`, {}, { chi: admin });
+    assert.equal((await api('GET', `/${chi}/ritorno?code=x&state=${new URL(j.url).searchParams.get('state')}`, undefined, { chi: admin })).stato, 302);
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM connettori').get().n, 0);
+});
+
 test('logo SVG: riconosciuto anche con dichiarazione e commenti, e tanti commenti non rallentano', () => {
   const t = s => tipoLogo(new TextEncoder().encode(s))?.[0];
   assert.equal(t('\uFEFF<?xml version="1.0"?>\n<!-- a --><!DOCTYPE svg>\n<!-- b -->\n<svg xmlns="x"/>'), 'svg');

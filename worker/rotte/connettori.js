@@ -164,6 +164,7 @@ rotta('GET', '/api/google/ritorno', 'utente', async ({ env, db, url, utente }) =
   const t = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ code: url.searchParams.get('code'), client_id: env.GOOGLE_ID, client_secret: env.GOOGLE_SEGRETO, redirect_uri: ritornoGoogle(url), grant_type: 'authorization_code' }) }).then(r => r.json());
   if (!t.refresh_token) return torna('errore');
   const io = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: 'Bearer ' + t.access_token } }).then(r => r.json());
+  if (!io.email) return torna('errore');
   await salvaConnettore(env, db, s.org_id, `google:${io.email}`, { refresh: t.refresh_token }, { nome: 'Google', email: io.email, scope: t.scope });
   return torna('ok');
 });
@@ -237,6 +238,7 @@ rotta('GET', '/api/microsoft/ritorno', 'utente', async ({ env, db, url, utente }
   if (!t.refresh_token) return torna('errore');
   const io = await fetch('https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName', { headers: { authorization: 'Bearer ' + t.access_token } }).then(r => r.json());
   const email = String(io.mail || io.userPrincipalName || '').toLowerCase();
+  if (!email) return torna('errore');
   await salvaConnettore(env, db, s.org_id, `outlook:${email}`, { refresh: t.refresh_token }, { nome: 'Outlook', email });
   return torna('ok');
 });
