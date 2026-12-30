@@ -26,6 +26,8 @@ export function costruisciEmail({ da, a, cc, oggetto, testo, html, rispondeA, ri
   return [...h, `Content-Type: multipart/mixed; boundary="${confine}"`, '', ...parti].join('\r\n');
 }
 
+// L'HTML di un'email lo scrive chiunque: si toglie in tempo lineare, e si tengono i primi 100.000 caratteri dopo aver tolto stili e script.
+const senza = (x, tag) => x.split(new RegExp('<' + tag, 'i')).map((p, i) => { if (!i) return p; const f = p.search(new RegExp(`</${tag}>`, 'i')); return f < 0 ? '' : p.slice(f + tag.length + 3); }).join('');
 // Un messaggio di Gmail (format=full) -> i campi che servono all'inbox.
 export function leggiGmail(m) {
   const hs = Object.fromEntries((m.payload?.headers || []).map(x => [x.name.toLowerCase(), x.value]));
@@ -37,7 +39,7 @@ export function leggiGmail(m) {
   };
   if (m.payload) giro(m.payload);
   const daRiga = hs.from || '', nome = daRiga.match(/^\s*"?([^"<]*?)"?\s*</)?.[1]?.trim(), email = (daRiga.match(/<([^>]+)>/)?.[1] || daRiga).trim().toLowerCase();
-  const testo = testi.plain || testi.html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/p>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const testo = testi.plain || senza(senza(testi.html, 'style'), 'script').slice(0, 100_000).replace(/<br\s*\/?>|<\/p>/gi, '\n').replace(/<[^<>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
   return { esterno_id: m.id, filo: `gmail:${m.threadId}`, da: email, da_nome: nome || null, a: hs.to || null, oggetto: hs.subject || '(senza oggetto)', testo: testo.trim().slice(0, 100_000),
     data: new Date(Number(m.internalDate)).toISOString().replace('T', ' ').slice(0, 19), messaggio_id: hs['message-id'] || null, allegati,
     automatico: automatico(hs, email), pubblicita: etichette.some(l => ['SPAM', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL'].includes(l)) }; // lo dice Gmail, senza AI

@@ -32,6 +32,15 @@ test('lettura di un messaggio Gmail e regole della risposta automatica', () => {
   assert.equal(rispondereDaSoli({ primoDelFilo: true, automatico: false, da: 'Segreteria@esempio.it', nostri: ['segreteria@esempio.it'] }), false);
 });
 
+const daHtml = (html, da = 'x@y.it') => leggiGmail({ id: 'x', threadId: 'y', internalDate: '0', payload: { mimeType: 'text/html', headers: [{ name: 'From', value: da }], body: { data: b64url(new TextEncoder().encode(html)) } } });
+test('email solo HTML: stili e script tolti, e una fatta apposta non ferma la posta', () => {
+  assert.equal(daHtml('<STYLE type="text/css">p { color: red }</Style><p>Ciao</p><script>x < 1</script>a presto').testo, 'Ciao\na presto');
+  assert.equal(daHtml(`<style>${'a{}'.repeat(50_000)}</style><p>Ciao</p>`).testo, 'Ciao', 'gli stili lunghi non tolgono spazio al testo');
+  const inizio = Date.now();
+  for (const x of ['<', '<style', '<script', '<br ']) daHtml(x.repeat(400_000 / x.length));
+  assert.ok(Date.now() - inizio < 3000, 'troppo lento');
+});
+
 import { leggiOutlook } from './posta.js';
 test('lettura di un messaggio Outlook', () => {
   const o = leggiOutlook({ id: 'AAMk1', conversationId: 'conv1', subject: 'Iscrizione', receivedDateTime: '2026-12-22T10:00:00Z', internetMessageId: '<x@outlook>',
