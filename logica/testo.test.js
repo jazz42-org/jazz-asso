@@ -45,6 +45,13 @@ test('OpenDocument, testo semplice, XML, formati non leggibili', async () => {
   assert.equal(mimeDi('virus.exe'), null);
 });
 
+test('PowerPoint: diapositive in ordine; troppe o troppo grandi tutte insieme si fermano', async () => {
+  const slide = (n, t) => [`ppt/slides/slide${n}.xml`, `<p:sld><a:p><a:t>${t}</a:t></a:p></p:sld>`];
+  assert.equal(await estraiTesto('corso.pptx', await zip(Object.fromEntries([slide(10, 'dieci'), slide(2, 'due'), slide(1, 'uno')]))), 'uno\n\ndue\n\ndieci');
+  assert.equal((await estraiTesto('lungo.pptx', await zip(Object.fromEntries(Array.from({ length: 310 }, (_, i) => slide(i + 1, 'x')))))).split('\n\n').length, 300);
+  assert.equal(await estraiTesto('bomba.pptx', await zip(Object.fromEntries(Array.from({ length: 8 }, (_, i) => slide(i + 1, ' '.repeat(5 * 1024 * 1024)))))), null);
+});
+
 test('file ostili: bomba zip, tag non chiusi, entità enormi', async () => {
   // 12 MB di spazi compressi in pochi KB: la lettura si ferma e il testo non c'è, senza riempire la memoria.
   assert.equal(await estraiTesto('bomba.docx', await zip({ 'word/document.xml': ' '.repeat(12 * 1024 * 1024) })), null);

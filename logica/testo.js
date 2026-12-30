@@ -10,7 +10,7 @@ export const ESTENSIONI = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', eml: 'message/rfc822',
 };
 export const MAX_FILE = 20 * 1024 * 1024;
-export const MAX_SCOMPATTATO = 10 * 1024 * 1024;
+export const MAX_SCOMPATTATO = 10 * 1024 * 1024, MAX_TOTALE = 3 * MAX_SCOMPATTATO, MAX_SLIDE = 300; // un file dentro lo ZIP, tutti insieme, diapositive
 export const estensione = nome => (String(nome).match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
 export const mimeDi = nome => ESTENSIONI[estensione(nome)] || null;
 
@@ -23,7 +23,9 @@ export async function apriZip(byte) {
   for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { fine = i; break; }
   if (fine < 0) throw new Error('Non è un file ZIP.');
   const n = v.getUint16(fine + 10, true); let p = v.getUint32(fine + 16, true);
-  const voci = new Map();
+  const voci = new Map(); let letti = 0;
+  // Un contatore solo per tutto lo ZIP: tanti file medi, o lo stesso file elencato tante volte, contano come uno grande.
+  const conta = n => { if ((letti += n) > MAX_TOTALE) throw new Error('File scompattato troppo grande.'); };
   for (let k = 0; k < n; k++) {
     if (v.getUint32(p, true) !== 0x02014b50) break;
     const metodo = v.getUint16(p + 10, true), compresso = v.getUint32(p + 20, true), lunghNome = v.getUint16(p + 28, true);
@@ -37,11 +39,11 @@ export async function apriZip(byte) {
       const e = voci.get(nome); if (!e) return null;
       const inizio = e.locale + 30 + v.getUint16(e.locale + 26, true) + v.getUint16(e.locale + 28, true);
       const dati = b.subarray(inizio, inizio + e.compresso);
-      if (e.metodo === 0) return leggi(dati);
+      if (e.metodo === 0) { conta(dati.length); return leggi(dati); }
       if (e.metodo !== 8) return null;
       // Al massimo MAX_SCOMPATTATO: un file piccolo molto compresso (bomba zip) non riempie la memoria del Worker.
       const pezzi = [], r = new Blob([dati]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(); let tot = 0;
-      for (let x; !(x = await r.read()).done;) { tot += x.value.length; if (tot > MAX_SCOMPATTATO) { await r.cancel(); throw new Error('File scompattato troppo grande.'); } pezzi.push(x.value); }
+      for (let x; !(x = await r.read()).done;) { tot += x.value.length; conta(x.value.length); if (tot > MAX_SCOMPATTATO) { await r.cancel(); throw new Error('File scompattato troppo grande.'); } pezzi.push(x.value); }
       const out = new Uint8Array(tot); let i = 0; for (const p of pezzi) { out.set(p, i); i += p.length; }
       return leggi(out);
     },
@@ -53,15 +55,17 @@ const entita = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot
 const xmlTesto = (x, aCapo, sep = '') => entita(x.replace(aCapo, '\n').replace(/<[^<>]*>/g, sep)).replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
 // I pezzi che iniziano con "apre" e finiscono al primo "chiude" (o alla fine): in tempo lineare.
-const dentro = (x, apre, chiude) => x.split(apre).slice(1).map(s => { const i = s.indexOf(chiude); return i < 0 ? s : s.slice(0, i); });
-const tra = (x, a, b) => { const i = x.indexOf(a); if (i < 0) return null; const j = x.indexOf(b, i + a.length); return j < 0 ? null : x.slice(i + a.length, j); };
+export const dentro = (x, apre, chiude) => x.split(apre).slice(1).map(s => { const i = s.indexOf(chiude); return i < 0 ? s : s.slice(0, i); });
+export const tra = (x, a, b) => { const i = x.indexOf(a); if (i < 0) return null; const j = x.indexOf(b, i + a.length); return j < 0 ? null : x.slice(i + a.length, j); };
 
 async function office(byte, est) {
   const z = await apriZip(byte);
   if (est === 'docx') return xmlTesto(await z.testo('word/document.xml') || '', /<\/w:p>|<w:br\/>|<w:tab\/>/g);
   if (est === 'pptx') {
-    const slide = z.nomi.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
-    return (await Promise.all(slide.map(n => z.testo(n)))).map(x => xmlTesto(x, /<\/a:p>/g)).join('\n\n');
+    const slide = z.nomi.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]).slice(0, MAX_SLIDE);
+    const testi = [];
+    for (const n of slide) testi.push(xmlTesto(await z.testo(n), /<\/a:p>/g)); // una alla volta: in memoria c'è una diapositiva sola
+    return testi.join('\n\n');
   }
   if (est === 'xlsx') {
     const condivise = dentro(await z.testo('xl/sharedStrings.xml') || '', /<si>/, '</si>').map(s => entita(s.replace(/<[^<>]*>/g, '')));
