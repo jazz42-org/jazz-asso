@@ -36,6 +36,7 @@ const apri = nuovi => { const p = new URLSearchParams(location.search); for (con
 const Fonte = ({ di }) => <span className="posta__fonte" title={NOMI[di]}><Logo di={di} /></span>;
 
 function Messaggio({ m, org, ai }) {
+  const puo = usePuoScrivere();
   const [tr, setTr] = useState(m.lingua && m.lingua !== 'it' && m.traduzione ? m : null), [errore, setErrore] = useState(''), [attesa, setAttesa] = useState(false);
   const traduci = async () => { setErrore(''); setAttesa(true); try { setTr(await api(`/org/${org.slug}/posta/${m.id}/traduci`, { metodo: 'POST' })); } catch (x) { setErrore(x.message); } finally { setAttesa(false); } };
   const nostro = m.verso === 'esce';
@@ -49,7 +50,7 @@ function Messaggio({ m, org, ai }) {
       {m.allegati?.length > 0 && <p className="tabella__meta">Allegati: {m.allegati.map((a, i) => typeof a === 'number'
         ? <a key={i} href={`/api/org/${org.slug}/documenti/${a}/file?vedi`} target="_blank" rel="noreferrer">documento {i + 1} </a>
         : <a key={i} href={`/api/org/${org.slug}/posta/${m.id}/allegato/${i}`}>{a.nome} </a>)}</p>}
-      {!nostro && ai && m.canale !== 'app' && !tr && <button type="button" className="btn btn--piccolo posta__traduci" onClick={traduci} disabled={attesa} aria-busy={attesa}>{attesa ? 'Traduco…' : 'Traduci in italiano'}</button>}
+      {puo && !nostro && ai && m.canale !== 'app' && !tr && <button type="button" className="btn btn--piccolo posta__traduci" onClick={traduci} disabled={attesa} aria-busy={attesa}>{attesa ? 'Traduco…' : 'Traduci in italiano'}</button>}
       {tr && !tr.traduzione && <p className="campo__aiuto">È già in italiano.</p>}
       <Errore testo={errore} />
     </div>);
@@ -326,7 +327,7 @@ export default function Posta() {
   return (
     <>
       <Testata titolo="Inbox" sotto="Email e messaggi dell'associazione, con una risposta già pronta da approvare, e i messaggi delle app Jazz."
-        azioni={<><Link a="/impostazioni" className="btn">Caselle collegate</Link><button type="button" className="btn" onClick={ricevi} aria-busy={aggiorna === '…'}>{aggiorna === '…' ? 'Controllo…' : 'Controlla ora'}</button>
+        azioni={<><Link a="/impostazioni" className="btn">Caselle collegate</Link>{puo && <button type="button" className="btn" onClick={ricevi} aria-busy={aggiorna === '…'}>{aggiorna === '…' ? 'Controllo…' : 'Controlla ora'}</button>}
           {puo && <><button type="button" className="btn" onClick={() => setFinestra('comunicazione')}>Comunicazione ai soci</button><button type="button" className="btn btn--primario" onClick={() => setFinestra('nuova')}>Nuova email</button></>}</>} />
       {aggiorna && aggiorna !== '…' && <p className="brain__nota" role="status">{aggiorna}</p>}
       <Stati stato={d} vuoto={null}>

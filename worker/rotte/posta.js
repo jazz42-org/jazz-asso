@@ -317,7 +317,7 @@ rotta('POST', '/api/org/:slug/posta/invia', 'scrive', async ({ env, db, org, cor
   if (email && m.a && !m.a.split(',').every(x => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x.trim()))) throw new Errore('Indirizzo email non valido.');
   return { id: await invia(env, db, org, m) };
 });
-rotta('POST', '/api/org/:slug/posta/aggiorna', 'org', async ({ env, db, org }) => {
+rotta('POST', '/api/org/:slug/posta/aggiorna', 'scrive', async ({ env, db, org }) => {
   let nuovi = 0;
   for (const r of (await db.prepare("SELECT tipo FROM connettori WHERE org_id = ? AND (tipo LIKE 'google:%' OR tipo LIKE 'outlook:%')").bind(org.id).all()).results)
     nuovi += r.tipo.startsWith('google:') ? await sincronizzaGmail(env, db, org, r.tipo.slice(7)) : await sincronizzaOutlook(env, db, org, r.tipo.slice(8));
@@ -339,7 +339,7 @@ rotta('GET', '/api/org/:slug/posta/:mid/allegato/:i', 'org', async ({ env, db, o
 
 // --- AI: traduzione accanto e bozza nella lingua di chi scrive, con gli allegati giusti ---
 const jsonDa = t => { try { return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { throw new Errore("L'AI ha risposto in un formato non valido: riprova.", 502); } };
-rotta('POST', '/api/org/:slug/posta/:mid/traduci', 'org', async ({ env, db, org, p }) => {
+rotta('POST', '/api/org/:slug/posta/:mid/traduci', 'scrive', async ({ env, db, org, p }) => {
   const m = await db.prepare('SELECT * FROM messaggi WHERE id = ? AND org_id = ?').bind(id(p.mid), org.id).first();
   if (!m) throw new Errore('Messaggio non trovato.', 404);
   if (m.lingua) return { lingua: m.lingua, traduzione: m.traduzione };

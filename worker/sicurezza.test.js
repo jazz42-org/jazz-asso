@@ -110,6 +110,15 @@ test('account di posta: se il fornitore non dice l\'email non si collega niente'
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM connettori').get().n, 0);
 });
 
+test('sola lettura: chi guarda non fa partire letture della posta né traduzioni', async () => {
+  const { api, admin } = await conAdmin(), lettore = {};
+  const o = (await api('POST', '/org', { nome: 'Amici Finti ODV', tipo: 'ets' }, { chi: admin })).j;
+  const link = (await api('POST', '/inviti', { email: 'bruno@esempio.it', ruolo: 'lettore', org: [o.id] }, { chi: admin })).j.link;
+  await api('POST', '/auth/invito', { token: new URL(link).searchParams.get('t'), nome: 'Bruno', password: PW }, { chi: lettore });
+  for (const r of ['aggiorna', '1/traduci']) assert.equal((await api('POST', `/org/${o.slug}/posta/${r}`, {}, { chi: lettore })).stato, 403);
+  assert.equal((await api('POST', `/org/${o.slug}/posta/aggiorna`, {}, { chi: admin })).stato, 200);
+});
+
 test('logo SVG: riconosciuto anche con dichiarazione e commenti, e tanti commenti non rallentano', () => {
   const t = s => tipoLogo(new TextEncoder().encode(s))?.[0];
   assert.equal(t('\uFEFF<?xml version="1.0"?>\n<!-- a --><!DOCTYPE svg>\n<!-- b -->\n<svg xmlns="x"/>'), 'svg');
