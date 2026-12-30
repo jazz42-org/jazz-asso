@@ -52,5 +52,9 @@ test('file ostili: bomba zip, tag non chiusi, entità enormi', async () => {
   const inizio = Date.now();
   await estraiTesto('righe.xlsx', await zip({ 'xl/worksheets/sheet1.xml': '<row><c>'.repeat(200_000) }));
   assert.ok(Date.now() - inizio < 3000, 'troppo lento');
+  // Tanti "<" senza chiusura, nel testo semplice e nelle celle.
+  assert.equal(await estraiTesto('x.html', new TextEncoder().encode('<'.repeat(200_000) + 'p>ciao')), '<'.repeat(199_999) + ' ciao');
+  await estraiTesto('testi.xlsx', await zip({ 'xl/sharedStrings.xml': '<si>' + '<'.repeat(200_000), 'xl/worksheets/sheet1.xml': '<row><c>' + '<t'.repeat(100_000) }));
+  assert.ok(Date.now() - inizio < 3000, 'troppo lento');
   assert.equal(await estraiTesto('x.xml', new TextEncoder().encode('<p>a&#99999999;b&#233;</p>')), 'abé');
 });
