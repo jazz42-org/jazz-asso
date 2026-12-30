@@ -2,5 +2,9 @@ node_modules/
 app/dist/
 .wrangler/
 .dev.vars
+.dev.vars.*
 .env
+.env.*
+!.dev.vars.example
+!.env.example
 *.local
