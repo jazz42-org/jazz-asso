@@ -1,11 +1,17 @@
 // Test della logica: libro soci, quote, scadenze, importazione CSV. Dati tutti finti.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ammetti, recedi, sociAl, sociNellAnno } from './libro.js';
+import { ammetti, recedi, sociAl, sociNellAnno, Errore, mostrabile } from './libro.js';
 import { centesimi, prossimaRicevuta, avvisoContanti, statoQuote, validaPagamento } from './quote.js';
 import { calcolaScadenze } from './scadenze.js';
 import { personeDaCsv, scriviCsv, leggiCsv } from './csv.js';
 import { moduli } from './ente.js';
+
+test('errori: quelli interni non si mostrano, i nostri sì', t => {
+  t.mock.method(console, 'error', () => {});
+  assert.equal(mostrabile(new Errore('Account non collegato.', 404)), 'Account non collegato.');
+  assert.equal(mostrabile(new Error('dettaglio interno')), 'Errore del server: riprova tra poco.');
+});
 
 test('libro soci: numeri progressivi, mai riusati, una sola voce aperta', () => {
   const libro = [];

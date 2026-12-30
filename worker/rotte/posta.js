@@ -1,5 +1,6 @@
 // Inbox condivisa: Gmail (più account), Telegram, WhatsApp, note interne Jazz e messaggi delle altre app Jazz, in un solo posto.
 import { Errore, testo, scelta, id, rotta } from '../http.js';
+import { mostrabile } from '../../logica/libro.js';
 import { sincronizzaApp, chiamaApp } from './brain.js';
 import { costruisciEmail, leggiGmail, leggiOutlook, rispondereDaSoli, b64url, escluso, ammesso, valoreEscluso, cartellaDi, daCompletare, SMISTA, validaSmista } from '../../logica/posta.js';
 import { pulisciHtml, testoDi, daTesto } from '../../logica/html.js';
@@ -401,7 +402,7 @@ rotta('POST', '/api/org/:slug/posta/comunicazione', 'scrive', async ({ env, db, 
   let inviati = 0; const errori = [];
   for (const p of results) {
     try { await invia(env, db, org, { canale: corpo.canale === 'outlook' ? 'outlook' : 'gmail', conto, a: p.email, oggetto, testo: t.replaceAll('{nome}', p.nome || ''), utente_id: utente.id, allegati: corpo.allegati }); inviati++; }
-    catch (e) { errori.push(`${p.email}: ${e.message}`); }
+    catch (e) { errori.push(`${p.email}: ${mostrabile(e)}`); }
   }
   return { inviati, errori };
 });

@@ -2,6 +2,8 @@
 import { valida } from './date.js';
 
 export class Errore extends Error { constructor(m, stato = 400) { super(m); this.stato = stato; } }
+// Quello che si può mostrare a chi usa l'app: i nostri messaggi sì, gli errori interni solo nel registro del server.
+export const mostrabile = e => { if (e instanceof Errore || Number.isInteger(e?.stato)) return e.message; console.error(e); return 'Errore del server: riprova tra poco.'; };
 
 const attiva = v => !v.recesso;
 
