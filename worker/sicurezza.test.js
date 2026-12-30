@@ -1,6 +1,7 @@
 // Accesso, inviti, limiti, file e AI: prove delle API sul database in memoria, con dati finti.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { creaProva } from './prova-db.js';
 import { rete } from './auth.js';
 import { tipoLogo } from './rotte/file.js';
@@ -121,6 +122,10 @@ test('sola lettura: chi guarda non fa partire letture della posta né traduzioni
   await api('POST', '/auth/invito', { token: new URL(link).searchParams.get('t'), nome: 'Bruno', password: PW }, { chi: lettore });
   for (const r of ['aggiorna', '1/traduci']) assert.equal((await api('POST', `/org/${o.slug}/posta/${r}`, {}, { chi: lettore })).stato, 403);
   assert.equal((await api('POST', `/org/${o.slug}/posta/aggiorna`, {}, { chi: admin })).stato, 200);
+});
+
+test('pagine: il browser ricorda di usare solo https', () => {
+  assert.match(readFileSync(new URL('../app/public/_headers', import.meta.url), 'utf8'), /^\/\*\r?\n(  .*\r?\n)*  Strict-Transport-Security: max-age=31536000\r?$/m);
 });
 
 test('logo SVG: riconosciuto anche con dichiarazione e commenti, e tanti commenti non rallentano', () => {
