@@ -10,7 +10,7 @@ import './rotte/brain.js';
 import { sincronizzaTutto } from './rotte/posta.js';
 
 // Il corpo si legge contando i byte: oltre il massimo ci si ferma, anche senza content-length (invio a pezzi).
-const MAX_JSON = 8 * 1024 * 1024, MAX_PUBBLICO = 64 * 1024, MAX_WEBHOOK = 1024 * 1024; // 8 MB bastano per un CSV da 2 milioni di caratteri; senza accesso si mandano solo moduli brevi
+const MAX_JSON = 8 * 1024 * 1024, MAX_PUBBLICO = 64 * 1024, MAX_WEBHOOK = 3 * 1024 * 1024; // 8 MB bastano per un CSV da 2 milioni di caratteri; senza accesso si mandano solo moduli brevi
 async function leggiCorpo(req, max) {
   if (!req.body) return new Uint8Array();
   const pezzi = []; let n = 0;
@@ -50,7 +50,7 @@ async function api(req, env) {
     }
   }
   // Il corpo si legge solo dopo aver controllato chi scrive: chi non può entrare non occupa memoria. Senza accesso il massimo è più basso.
-  // Telegram e WhatsApp mandano solo testo e l'id degli allegati, mai i file: 1 MB basta.
+  // Telegram e WhatsApp mandano solo testo e l'id degli allegati, mai i file; WhatsApp raggruppa gli avvisi fino a 3 MB.
   const max = r.livello !== 'pubblico' ? MAX_JSON : r.grezzo ? MAX_WEBHOOK : MAX_PUBBLICO;
   // Chi scrive manda JSON: un modulo di un altro sito non può farlo senza permesso (difesa CSRF insieme a SameSite=Lax).
   if (r.file) {
