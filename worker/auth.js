@@ -5,6 +5,7 @@ export const COOKIE = 'ja_sessione';
 export const PASSWORD_MIN = 12, PASSWORD_MAX = 72; // come il login comune Jazz su Supabase
 const GIRI = 100000, DURATA = 30 * 864e5, DURATA_BREVE = 12 * 36e5, DURATA_INVITO = 7 * 864e5;
 const TENTATIVI = 10, FINESTRA = 15 * 6e4;
+const TENTATIVI_EMAIL = 100, FINESTRA_EMAIL = 5 * 6e4;
 
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -61,15 +62,26 @@ export async function nuovaSessione(db, utenteId, resta) {
   return { token: t, maxAge: resta ? DURATA / 1000 : null };
 }
 
+// Una connessione IPv6 ha a disposizione un'intera rete /64: si conta la rete, non il singolo indirizzo. Gli IPv4 restano interi, anche scritti come ::ffff:1.2.3.4.
+export function rete(ip) {
+  if (!/^[0-9a-f:]*:[0-9a-f:]*$/i.test(ip)) return ip.replace(/^::ffff:/i, '');
+  const [a, b] = ip.split('::').map(x => x.split(':').filter(Boolean));
+  const gruppi = b ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
+  return gruppi.slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(':') + '::/64';
+}
+
 // Troppi tentativi sbagliati: 10 sulla stessa email dallo stesso indirizzo, o 50 dallo stesso indirizzo; si aspetta 15 minuti.
 // La coppia email+indirizzo impedisce a chi sta altrove di chiudere fuori l'amministratore.
+// In più 100 in 5 minuti sulla stessa email da tutti gli indirizzi insieme: servono almeno 10 reti diverse per arrivarci, si sblocca da solo in 5 minuti e chi è già dentro resta dentro.
 export async function accedi(db, email, password, ip = '') {
   email = normaEmail(email);
-  const chiave = `login:${email}|${ip}`, daIp = 'ip:' + ip, da = Date.now() - FINESTRA;
+  ip = rete(ip);
+  const chiave = `login:${email}|${ip}`, daIp = 'ip:' + ip, perEmail = 'login-email:' + email, da = Date.now() - FINESTRA;
   // Il tentativo si segna prima di verificare la password, controllo e inserimento in un passo solo: anche le richieste arrivate insieme si contano tutte. Chi è già al limite non aggiunge righe.
   const { results: segnati } = await db.prepare(`INSERT INTO tentativi (chiave, quando) SELECT value, ? FROM json_each(?)
-    WHERE (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ? AND (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ? RETURNING rowid AS riga`)
-    .bind(Date.now(), JSON.stringify([chiave, daIp]), chiave, da, TENTATIVI, daIp, da, TENTATIVI * 5).all();
+    WHERE (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ? AND (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ?
+      AND (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ? RETURNING rowid AS riga`)
+    .bind(Date.now(), JSON.stringify([chiave, daIp, perEmail]), chiave, da, TENTATIVI, daIp, da, TENTATIVI * 5, perEmail, Date.now() - FINESTRA_EMAIL, TENTATIVI_EMAIL).all();
   if (!segnati.length) throw new Errore('Troppi tentativi: riprova tra 15 minuti.', 429);
   const u = await db.prepare('SELECT id, hash FROM utenti WHERE email = ? AND attivo = 1').bind(email).first();
   const ok = await verificaPassword(password, u?.hash || FINTO);
