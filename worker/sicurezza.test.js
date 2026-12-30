@@ -32,6 +32,15 @@ test('accesso: gli errori di altri non chiudono fuori una persona', async () => 
   assert.equal((await api('POST', '/auth/entra', { email: PRIMO.email, password: PW })).stato, 200);
 });
 
+test('accesso: le richieste arrivate insieme si contano tutte, e un accesso riuscito non lascia tentativi', async () => {
+  const { api, sqlite } = await conAdmin();
+  for (let i = 0; i < 12; i++) assert.equal((await api('POST', '/auth/entra', { email: PRIMO.email, password: PW })).stato, 200);
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM tentativi').get().n, 0);
+  const esiti = await Promise.all(Array.from({ length: 25 }, () => api('POST', '/auth/entra', { email: PRIMO.email, password: 'sbagliata' })));
+  assert.equal(esiti.filter(x => x.stato === 401).length, 10);
+  assert.equal(esiti.filter(x => x.stato === 429).length, 15);
+});
+
 test('password: serve quella attuale, le altre sessioni si chiudono e questa resta', async () => {
   const { api, admin } = await conAdmin(), altro = {};
   await api('POST', '/auth/entra', { email: PRIMO.email, password: PW }, { chi: altro });

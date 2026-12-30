@@ -66,15 +66,19 @@ export async function nuovaSessione(db, utenteId, resta) {
 export async function accedi(db, email, password, ip = '') {
   email = normaEmail(email);
   const chiave = `login:${email}|${ip}`, daIp = 'ip:' + ip, da = Date.now() - FINESTRA;
-  const conta = async k => (await db.prepare('SELECT count(*) AS n FROM tentativi WHERE chiave = ? AND quando > ?').bind(k, da).first()).n;
-  if (await conta(chiave) >= TENTATIVI || await conta(daIp) >= TENTATIVI * 5) throw new Errore('Troppi tentativi: riprova tra 15 minuti.', 429);
+  // Il tentativo si segna prima di verificare la password, controllo e inserimento in un passo solo: anche le richieste arrivate insieme si contano tutte. Chi è già al limite non aggiunge righe.
+  const { results: segnati } = await db.prepare(`INSERT INTO tentativi (chiave, quando) SELECT value, ? FROM json_each(?)
+    WHERE (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ? AND (SELECT count(*) FROM tentativi WHERE chiave = ? AND quando > ?) < ? RETURNING rowid AS riga`)
+    .bind(Date.now(), JSON.stringify([chiave, daIp]), chiave, da, TENTATIVI, daIp, da, TENTATIVI * 5).all();
+  if (!segnati.length) throw new Errore('Troppi tentativi: riprova tra 15 minuti.', 429);
   const u = await db.prepare('SELECT id, hash FROM utenti WHERE email = ? AND attivo = 1').bind(email).first();
   const ok = await verificaPassword(password, u?.hash || FINTO);
   if (!u || !ok) {
-    await db.batch([db.prepare('DELETE FROM tentativi WHERE quando < ?').bind(da), db.prepare('INSERT INTO tentativi (chiave, quando) VALUES (?, ?), (?, ?)').bind(chiave, Date.now(), daIp, Date.now())]);
+    await db.prepare('DELETE FROM tentativi WHERE quando < ?').bind(da).run();
     throw new Errore('Email o password sbagliate.', 401);
   }
-  await db.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(chiave).run();
+  // Andata bene: gli errori di questa persona si azzerano e questo accesso non conta nemmeno per l'indirizzo.
+  await db.prepare('DELETE FROM tentativi WHERE chiave = ? OR rowid IN (SELECT value FROM json_each(?))').bind(chiave, JSON.stringify(segnati.map(r => r.riga))).run();
   return u.id;
 }
 
