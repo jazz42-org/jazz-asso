@@ -41,6 +41,17 @@ test('email solo HTML: stili e script tolti, e una fatta apposta non ferma la po
   assert.ok(Date.now() - inizio < 3000, 'troppo lento');
 });
 
+test('mittente: conta l\'indirizzo in fondo alla riga, non quello scritto nel nome', () => {
+  const chi = da => { const g = daHtml('ciao', da); return [g.da, g.da_nome]; };
+  assert.deepEqual(chi('"Banca <info@banca.example>" <altro@Esempio.it>'), ['altro@esempio.it', 'Banca <info@banca.example>']);
+  assert.deepEqual(chi('"Rossi, Mario" <mario@esempio.it> '), ['mario@esempio.it', 'Rossi, Mario']);
+  assert.deepEqual(chi('Mario Rossi <mario@esempio.it>'), ['mario@esempio.it', 'Mario Rossi']);
+  assert.deepEqual(chi('<mario@esempio.it>'), ['mario@esempio.it', null]);
+  assert.deepEqual(chi('mario@esempio.it'), ['mario@esempio.it', null]);
+  const inizio = Date.now(); chi(' '.repeat(20_000) + 'x');
+  assert.ok(Date.now() - inizio < 1000, 'troppo lento');
+});
+
 import { leggiOutlook } from './posta.js';
 test('lettura di un messaggio Outlook', () => {
   const o = leggiOutlook({ id: 'AAMk1', conversationId: 'conv1', subject: 'Iscrizione', receivedDateTime: '2026-12-22T10:00:00Z', internetMessageId: '<x@outlook>',

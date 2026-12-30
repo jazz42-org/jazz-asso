@@ -38,7 +38,8 @@ export function leggiGmail(m) {
     (p.parts || []).forEach(giro);
   };
   if (m.payload) giro(m.payload);
-  const daRiga = hs.from || '', nome = daRiga.match(/^\s*"?([^"<]*?)"?\s*</)?.[1]?.trim(), email = (daRiga.match(/<([^>]+)>/)?.[1] || daRiga).trim().toLowerCase();
+  // L'indirizzo vero è l'ultimo tra < >, in fondo alla riga: quello che sta prima è il nome, e il nome lo sceglie chi scrive.
+  const daRiga = hs.from || '', ind = daRiga.match(/<([^<>]+)>\s*$/), nome = ind && daRiga.slice(0, ind.index).trim().replace(/^"|"$/g, '').trim(), email = (ind?.[1] || daRiga).trim().toLowerCase();
   const testo = testi.plain || senza(senza(testi.html, 'style'), 'script').slice(0, 100_000).replace(/<br\s*\/?>|<\/p>/gi, '\n').replace(/<[^<>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
   return { esterno_id: m.id, filo: `gmail:${m.threadId}`, da: email, da_nome: nome || null, a: hs.to || null, oggetto: hs.subject || '(senza oggetto)', testo: testo.trim().slice(0, 100_000),
     data: new Date(Number(m.internalDate)).toISOString().replace('T', ' ').slice(0, 19), messaggio_id: hs['message-id'] || null, allegati,
