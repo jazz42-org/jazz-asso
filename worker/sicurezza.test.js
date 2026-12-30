@@ -96,6 +96,10 @@ test('corpo: chi non è entrato è rifiutato prima di leggerlo, e senza accesso 
   assert.ok(pezzi <= 5, `letti ${pezzi} pezzi`);
   assert.equal((await api('POST', '/org', undefined, { chi: admin, body: infinito(), duplex: 'half' })).stato, 413);
   assert.equal((await api('POST', '/org', { nome: 'x'.repeat(200_000) }, { chi: admin })).stato, 400, 'con accesso si arriva al controllo dei campi');
+  pezzi = 0;
+  assert.equal((await api('POST', '/webhook/telegram/1', undefined, { body: infinito(), duplex: 'half' })).stato, 413);
+  assert.ok(pezzi <= 20, `letti ${pezzi} pezzi`);
+  assert.equal((await api('POST', '/webhook/telegram/1', { message: { text: 'x'.repeat(900_000) } })).stato, 401, 'sotto 1 MB si arriva al controllo della firma');
 });
 
 test('account di posta: se il fornitore non dice l\'email non si collega niente', async t => {
