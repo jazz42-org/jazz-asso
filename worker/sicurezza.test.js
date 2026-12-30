@@ -23,6 +23,7 @@ test('accesso: online il primo account chiede il codice, in locale no; due richi
   assert.deepEqual(due.map(x => x.stato).sort(), [200, 409]);
   assert.equal(p.sqlite.prepare('SELECT count(*) AS n FROM utenti').get().n, 1);
   assert.equal((await creaProva(undefined, { SEGRETO: undefined }).api('POST', '/auth/primo', PRIMO)).stato, 503, 'senza SEGRETO nessuno entra');
+  assert.equal((await creaProva(undefined, { SEGRETO: 'corto' }).api('POST', '/auth/primo', { ...PRIMO, codice: 'corto' })).stato, 503, 'un SEGRETO corto non vale');
   assert.equal((await creaProva('http://127.0.0.1:8787').api('POST', '/auth/primo', PRIMO)).stato, 200);
 });
 

@@ -26,7 +26,7 @@ const entra = async (ctx, utenteId, resta) => {
 };
 rotta('POST', '/api/auth/primo', 'pubblico', async ctx => {
   if (!locale(ctx.url)) {
-    if (!ctx.env.SEGRETO) throw new Errore('Prima imposta il segreto SEGRETO del server (vedi README).', 503);
+    if (!ctx.env.SEGRETO || ctx.env.SEGRETO.length < 32) throw new Errore('Prima imposta il segreto SEGRETO del server, almeno 32 caratteri a caso (vedi README).', 503);
     if (!await auth.uguali(ctx.corpo.codice, ctx.env.SEGRETO)) throw new Errore('Codice di installazione sbagliato: è il SEGRETO messo con wrangler secret put.', 403);
   }
   return entra(ctx, await auth.primoUtente(ctx.db, ctx.corpo), true);
